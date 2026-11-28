@@ -15,11 +15,18 @@ const mocks = vi.hoisted(() => ({
   recordStreamAsset: vi.fn(),
   discardStreamAsset: vi.fn(),
   releaseStreamAssets: vi.fn(),
+  releaseShopifyVideos: vi.fn(),
+  createStagedTarget: vi.fn(),
+  createVideoFile: vi.fn(),
+  setVideoPreview: vi.fn(),
+  downloadVideo: vi.fn(),
+  transferToShopifyFiles: vi.fn(),
+  scope: "write_metaobject_definitions,write_metaobjects,write_products" as string | undefined,
 }));
 
 vi.mock("../shopify.server", () => ({
   authenticate: {
-    admin: vi.fn(async () => ({ admin: { graphql: vi.fn() }, session: { shop: "test.myshopify.com" } })),
+    admin: vi.fn(async () => ({ admin: { graphql: vi.fn() }, session: { shop: "test.myshopify.com", scope: mocks.scope } })),
   },
 }));
 
@@ -41,6 +48,24 @@ vi.mock("../models/stream-assets.server", () => ({
   recordStreamAsset: mocks.recordStreamAsset,
   discardStreamAsset: mocks.discardStreamAsset,
   releaseStreamAssets: mocks.releaseStreamAssets,
+  releaseShopifyVideos: mocks.releaseShopifyVideos,
+}));
+
+vi.mock("../models/shopify-files.server", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../models/shopify-files.server")>();
+  return {
+    canUseShopifyFiles: real.canUseShopifyFiles,
+    isStagedResourceUrl: real.isStagedResourceUrl,
+    createStagedTarget: mocks.createStagedTarget,
+    createVideoFile: mocks.createVideoFile,
+    setVideoPreview: mocks.setVideoPreview,
+  };
+});
+
+vi.mock("../models/video-transfer.server", () => ({
+  downloadVideo: mocks.downloadVideo,
+  transferToShopifyFiles: mocks.transferToShopifyFiles,
+  TransferError: class TransferError extends Error {},
 }));
 
 vi.mock("../models/cloudflare-stream.server", () => ({
@@ -72,7 +97,8 @@ const REEL = { id: "gid://shopify/Metaobject/7", handle: "h", title: "T", publis
 
 describe("reel upload API", () => {
   beforeEach(() => {
-    Object.values(mocks).forEach((m) => m.mockReset());
+    Object.values(mocks).forEach((m) => (typeof m === "function" ? m.mockReset() : undefined));
+    mocks.scope = "write_metaobject_definitions,write_metaobjects,write_products";
     mocks.listReels.mockResolvedValue([]);
     mocks.upsertReel.mockResolvedValue(REEL);
     mocks.updateReelConfig.mockResolvedValue(REEL);
@@ -88,7 +114,7 @@ describe("reel upload API", () => {
     });
 
     expect(status).toBe(200);
-    expect(data).toEqual({ reelId: REEL.id, uploadURL: "https://upload.test/1" });
+    expect(data).toEqual({ reelId: REEL.id, host: "cloudflare", uploadURL: "https://upload.test/1" });
     const [, , title, published, config] = mocks.upsertReel.mock.calls[0];
     expect(title).toBe("Summer look");
     expect(published).toBe(true);
@@ -163,7 +189,7 @@ describe("reel upload API", () => {
     });
 
     expect(status).toBe(200);
-    expect(data).toEqual({ reelId: REEL.id });
+    expect(data).toEqual({ reelId: REEL.id, host: "cloudflare" });
     const [, url, meta] = mocks.copyVideoFromUrl.mock.calls[0];
     expect(url).toBe("https://www.dropbox.com/scl/fi/abc/launch.mp4?rlkey=k&dl=1");
     // The webhook finds the reel by these.
@@ -224,7 +250,7 @@ describe("reel upload API", () => {
     });
 
     expect(status).toBe(200);
-    expect(data).toEqual({ reelId: REEL.id });
+    expect(data).toEqual({ reelId: REEL.id, host: "cloudflare" });
     expect(mocks.resolveSocialVideo).toHaveBeenCalledWith("instagram", "https://www.instagram.com/reel/DRcloKUDRAd/");
     const [, , title, , config] = mocks.upsertReel.mock.calls[0];
     expect(title).toBe("Summer linen, three ways");
@@ -338,5 +364,160 @@ describe("reel upload API", () => {
     const request = new Request("https://app.test/app/reels/upload", { method: "POST", body: "{not json" });
     const response = (await action({ request, params: {}, context: {} } as never)) as Response;
     expect(response.status).toBe(400);
+  });
+
+  describe("Shopify Files hosting", () => {
+    const FILES_SCOPE = "write_files,write_metaobject_definitions,write_metaobjects,write_products";
+    const TARGET = {
+      url: "https://shopify-staged-uploads.storage.googleapis.com/",
+      resourceUrl: "https://shopify-staged-uploads.storage.googleapis.com/tmp/1/clip.mp4",
+      parameters: [{ name: "key", value: "tmp/1/clip.mp4" }],
+    };
+    const MP4 = { name: "clip.mp4", type: "video/mp4", size: 50 * 1024 * 1024 };
+
+    beforeEach(() => {
+      mocks.scope = FILES_SCOPE;
+      mocks.createStagedTarget.mockResolvedValue(TARGET);
+      mocks.createVideoFile.mockResolvedValue("gid://shopify/Video/55");
+    });
+
+    it("creates the reel and hands back a staged target; nothing goes to Cloudflare", async () => {
+      const { status, data } = await call({ intent: "create", host: "shopify", file: MP4, title: "Clip" });
+
+      expect(status).toBe(200);
+      expect(data).toEqual({ reelId: REEL.id, host: "shopify", target: TARGET });
+      expect(mocks.createStagedTarget).toHaveBeenCalledWith(expect.anything(), {
+        resource: "VIDEO",
+        filename: "clip.mp4",
+        mimeType: "video/mp4",
+        fileSize: MP4.size,
+      });
+      expect(mocks.createDirectUploadUrl).not.toHaveBeenCalled();
+      expect(mocks.recordStreamAsset).not.toHaveBeenCalled();
+    });
+
+    it("falls back to Cloudflare until the store approves the Files permission", async () => {
+      mocks.scope = "write_metaobjects,write_products";
+
+      const { data } = await call({ intent: "create", host: "shopify", file: MP4, title: "Clip" });
+
+      expect(data).toMatchObject({ host: "cloudflare", uploadURL: "https://upload.test/1" });
+      expect(mocks.createStagedTarget).not.toHaveBeenCalled();
+    });
+
+    it("rejects a file Shopify can't take before creating anything", async () => {
+      const { status, data } = await call({
+        intent: "create",
+        host: "shopify",
+        file: { name: "clip.mkv", type: "video/x-matroska", size: 1000 },
+      });
+
+      expect(status).toBe(400);
+      expect(data.error).toMatch(/MP4, MOV and WebM/);
+      expect(mocks.upsertReel).not.toHaveBeenCalled();
+    });
+
+    it("finalize registers the upload as the reel's video", async () => {
+      const { status } = await call({ intent: "finalize", reelId: REEL.id, resourceUrl: TARGET.resourceUrl, filename: "clip.mp4" });
+
+      expect(status).toBe(200);
+      expect(mocks.createVideoFile).toHaveBeenCalledWith(expect.anything(), TARGET.resourceUrl, { alt: "T", filename: "clip.mp4" });
+      expect(mocks.updateReelConfig).toHaveBeenCalledWith(expect.anything(), REEL.id, {
+        shopifyVideoId: "gid://shopify/Video/55",
+        uploadFailedAt: "",
+      });
+    });
+
+    it("finalize of a replacement keeps the live video until the new one is ready", async () => {
+      mocks.getReel.mockResolvedValue({
+        ...REEL,
+        config: { productIds: [], cloudflareStreamUid: "live", hlsManifestUrl: "x.m3u8" },
+      });
+
+      await call({ intent: "finalize", reelId: REEL.id, resourceUrl: TARGET.resourceUrl, replace: true });
+
+      expect(mocks.updateReelConfig).toHaveBeenCalledWith(expect.anything(), REEL.id, {
+        replacingShopifyVideoId: "gid://shopify/Video/55",
+        replacingStreamUid: "",
+        uploadFailedAt: "",
+      });
+    });
+
+    it("finalize refuses an upload URL Shopify didn't issue", async () => {
+      const { status } = await call({ intent: "finalize", reelId: REEL.id, resourceUrl: "https://evil.example.com/x.mp4" });
+
+      expect(status).toBe(400);
+      expect(mocks.createVideoFile).not.toHaveBeenCalled();
+    });
+
+    it("replace returns a staged target and leaves the reel untouched until finalize", async () => {
+      const { data } = await call({ intent: "replace", reelId: REEL.id, host: "shopify", file: MP4 });
+
+      expect(data).toEqual({ host: "shopify", target: TARGET });
+      expect(mocks.updateReelConfig).not.toHaveBeenCalled();
+    });
+
+    it("imports a video link into Files through this server", async () => {
+      const video = { body: new Uint8Array(4), size: 4, mimeType: "video/mp4", filename: "launch.mp4" };
+      mocks.downloadVideo.mockResolvedValue(video);
+      mocks.transferToShopifyFiles.mockResolvedValue("gid://shopify/Video/77");
+
+      const { status, data } = await call({
+        intent: "import",
+        host: "shopify",
+        rightsConfirmed: true,
+        sourceUrl: "https://cdn.example.com/launch.mp4",
+      });
+
+      expect(status).toBe(200);
+      expect(data).toEqual({ reelId: REEL.id, host: "shopify" });
+      expect(mocks.transferToShopifyFiles).toHaveBeenCalledWith(expect.anything(), video, "T");
+      expect(mocks.updateReelConfig).toHaveBeenCalledWith(expect.anything(), REEL.id, { shopifyVideoId: "gid://shopify/Video/77" });
+      expect(mocks.copyVideoFromUrl).not.toHaveBeenCalled();
+    });
+
+    it("discards a first upload's Shopify file along with the reel", async () => {
+      mocks.getReel.mockResolvedValue({ ...REEL, config: { productIds: [], shopifyVideoId: "gid://shopify/Video/55" } });
+
+      await call({ intent: "discard", reelId: REEL.id });
+
+      expect(mocks.deleteReel).toHaveBeenCalled();
+      expect(mocks.releaseShopifyVideos).toHaveBeenCalledWith(expect.anything(), "shop-1", ["gid://shopify/Video/55"]);
+    });
+
+    it("sets a captured frame as the video's cover", async () => {
+      mocks.getReel.mockResolvedValue({
+        ...REEL,
+        config: { productIds: [], shopifyVideoId: "gid://shopify/Video/55", durationSeconds: 20, posterUrl: "https://cdn.shopify.com/old.jpg" },
+      });
+      mocks.setVideoPreview.mockResolvedValue("https://cdn.shopify.com/new.jpg");
+
+      const { data } = await call({ intent: "cover", reelId: REEL.id, resourceUrl: TARGET.resourceUrl, coverTimeSeconds: 99 });
+
+      expect(data).toEqual({ posterUrl: "https://cdn.shopify.com/new.jpg" });
+      expect(mocks.setVideoPreview).toHaveBeenCalledWith(
+        expect.anything(),
+        "gid://shopify/Video/55",
+        TARGET.resourceUrl,
+        "https://cdn.shopify.com/old.jpg",
+      );
+      // Clamped into the video.
+      expect(mocks.updateReelConfig).toHaveBeenCalledWith(expect.anything(), REEL.id, {
+        coverTimeSeconds: 19.9,
+        posterUrl: "https://cdn.shopify.com/new.jpg",
+      });
+    });
+
+    it("cover targets are images of a sane size", async () => {
+      expect((await call({ intent: "cover-target", reelId: REEL.id, size: 50 * 1024 * 1024 })).status).toBe(400);
+      const { data } = await call({ intent: "cover-target", reelId: REEL.id, size: 120_000 });
+      expect(data).toEqual({ target: TARGET });
+      expect(mocks.createStagedTarget).toHaveBeenCalledWith(expect.anything(), {
+        resource: "IMAGE",
+        filename: "cover.jpg",
+        mimeType: "image/jpeg",
+        fileSize: 120_000,
+      });
+    });
   });
 });

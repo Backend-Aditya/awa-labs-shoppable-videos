@@ -20,7 +20,7 @@ import {
 } from "../models/cloudflare-stream.server";
 import { getReel, updateReelConfig } from "../models/reel.server";
 import { applyReadyVideo } from "../models/reel-media.server";
-import { releaseStreamAssets } from "../models/stream-assets.server";
+import { releaseStreamAssets, releaseVideos } from "../models/stream-assets.server";
 import { log } from "../lib/logger.server";
 import prisma from "../db.server";
 
@@ -94,10 +94,10 @@ export const action = async ({ request }: ActionFunctionArgs) => {
     const expected = reel.config.replacingStreamUid || reel.config.cloudflareStreamUid;
     if (expected && expected !== payload.uid) return new Response("OK", { status: 200 });
 
-    const { replacedUid } = await applyReadyVideo(admin, reel, details);
-    if (replacedUid) {
+    const { released } = await applyReadyVideo(admin, reel, details);
+    if (released.streamUids.length || released.shopifyFileIds.length) {
       const shopRow = await prisma.shop.findUnique({ where: { shopDomain: shop } });
-      if (shopRow) await releaseStreamAssets(admin, shopRow.id, [replacedUid]);
+      if (shopRow) await releaseVideos(admin, shopRow.id, released);
     }
 
     return new Response("OK", { status: 200 });

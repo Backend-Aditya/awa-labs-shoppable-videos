@@ -9,8 +9,9 @@ the document. Not rendered for the floating player (it repeats on every
 page and isn't the page's content).
 
 Notes:
-- No embedUrl: that must be a player page, and the only URL we have is the
-  HLS manifest (already given as contentUrl).
+- No embedUrl: that must be a player page. contentUrl is the video itself:
+  the MP4 for Shopify-hosted reels (what crawlers read best), else the HLS
+  manifest.
 - No uploadDate: the Liquid metaobject `system` object only exposes id,
   handle, type and url (no created/updated timestamps), and the reel config
   doesn't store one yet. It's emitted automatically if the app starts
@@ -28,9 +29,8 @@ Notes:
   assign seo_title = reel.config.value.seoTitle | default: reel.title.value
   assign seo_description = reel.config.value.seoDescription | default: seo_title
 
-  # Every reel in a shop shares the same Cloudflare Stream account, so this
-  # origin is identical across every reel on the page, browsers dedupe
-  # repeated identical preconnect hints.
+  # Reels on one host share an origin (the Cloudflare Stream account, or
+  # Shopify's CDN), browsers dedupe repeated identical preconnect hints.
   assign manifest_url_parts = reel.config.value.hlsManifestUrl | split: '/'
   assign stream_origin = ''
   if manifest_url_parts.size >= 3
@@ -47,7 +47,7 @@ Notes:
   "@type": "VideoObject",
   "name": {{ seo_title | json }},
   "description": {{ seo_description | json }},
-  "contentUrl": {{ reel.config.value.hlsManifestUrl | json }},
+  "contentUrl": {{ reel.config.value.mp4Url | default: reel.config.value.hlsManifestUrl | json }},
   "thumbnailUrl": [{{ reel.config.value.posterUrl | json }}]{% if reel.config.value.durationSeconds > 0 %},
   "duration": "PT{{ reel.config.value.durationSeconds | round }}S"{% endif %}{% if reel.config.value.uploadedAt != blank %},
   "uploadDate": {{ reel.config.value.uploadedAt | json }}{% endif %}

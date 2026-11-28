@@ -73,6 +73,9 @@ its look; this snippet owns the contract with the JS.
   data-reel-id="{{ reel.system.id }}"
   data-source="{{ source | escape }}"
   data-hls-src="{{ reel.config.value.hlsManifestUrl | escape }}"
+  {%- if reel.config.value.mp4Url != blank %}
+  data-mp4-src="{{ reel.config.value.mp4Url | escape }}"
+  {%- endif %}
   data-poster-url="{{ reel.config.value.posterUrl | escape }}"
   data-title="{{ reel.title.value | escape }}"
   data-cta-color="{{ style.ctaColor | escape }}"

@@ -981,3 +981,142 @@
 .hint[data-error] {
   color: #8e1f0b;
 }
+
+/* ---------- video hosting choice ---------- */
+
+.hostPicker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hostOptions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 560px) {
+  .hostOptions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.hostOption {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 0 0 1px #e3e3e3;
+  color: #303030;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: box-shadow 120ms ease, background-color 120ms ease;
+}
+
+.hostOption:hover:not(:disabled) {
+  box-shadow: 0 0 0 1px #b5b5b5;
+}
+
+.hostOption[aria-checked="true"] {
+  background: #f7faff;
+  box-shadow: 0 0 0 2px #303030;
+}
+
+.hostOption:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.hostHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hostRadio {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1.5px #8a8a8a;
+  background: #fff;
+}
+
+.hostOption[aria-checked="true"] .hostRadio {
+  box-shadow: inset 0 0 0 5px #303030;
+}
+
+.hostName {
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.hostBadge {
+  margin-inline-start: auto;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #cdfee1;
+  color: #0c5132;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.hostTagline {
+  padding-inline-start: 24px;
+  color: #616161;
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.hostFeatures {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 4px 0 0;
+  padding: 0 0 0 24px;
+  list-style: none;
+  color: #4a4a4a;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.hostFeatures li {
+  position: relative;
+  padding-inline-start: 14px;
+}
+
+.hostFeatures li::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #29845a;
+}
+
+.hostTag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: #f1f1f1;
+  color: #4a4a4a;
+  font-size: 11px;
+  font-weight: 550;
+}
+
+.posterVideo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}

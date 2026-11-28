@@ -37,6 +37,13 @@ describe("reel-trigger data attributes", () => {
     expect(t.querySelector("template[data-awa-sv-products]")).not.toBeNull();
   });
 
+  it("a Shopify-hosted reel carries its MP4 for the player's fallback; Stream reels don't", async () => {
+    const shopifyReel = makeReel({ hls: "https://cdn.shopify.com/videos/c/vp/a/a.m3u8" });
+    Object.assign(shopifyReel.config.value, { mp4Url: "https://cdn.shopify.com/videos/c/vp/a/a.HD-720p.mp4" });
+    expect((await trigger(shopifyReel)).dataset.mp4Src).toBe("https://cdn.shopify.com/videos/c/vp/a/a.HD-720p.mp4");
+    expect((await trigger(makeReel())).hasAttribute("data-mp4-src")).toBe(false);
+  });
+
   it("no tagged products → no product template", async () => {
     const t = await trigger(makeReel());
     expect(t.querySelector("template")).toBeNull();
@@ -136,6 +143,16 @@ describe("reel-video-schema", () => {
       duration: "PT42S",
       uploadDate: "2026-10-01T10:00:00Z",
     });
+  });
+
+  it("points a Shopify-hosted reel's contentUrl at its MP4 and preconnects to Shopify's CDN", async () => {
+    const reel = makeReel({ id: 6, hls: "https://cdn.shopify.com/videos/c/vp/a/a.m3u8" });
+    Object.assign(reel.config.value, { mp4Url: "https://cdn.shopify.com/videos/c/vp/a/a.HD-720p.mp4" });
+    const { $ } = await renderDom("reel-video-schema", { reel });
+    expect($("link[rel=preconnect]")!.getAttribute("href")).toBe("https://cdn.shopify.com");
+    expect(JSON.parse($("script[type='application/ld+json']")!.textContent!).contentUrl).toBe(
+      "https://cdn.shopify.com/videos/c/vp/a/a.HD-720p.mp4",
+    );
   });
 
   it("JSON stays parseable with quotes in the title; optional fields drop out", async () => {

@@ -94,10 +94,37 @@
     video.dispatchEvent(new CustomEvent("awa-sv:playback-error", { bubbles: true }));
   };
 
+  // Shopify-hosted reels also carry a progressive MP4 (data-mp4-src on
+  // their trigger). It's the safety net when HLS can't play: hls.js
+  // unsupported, the playlist unreachable, or a stream that keeps failing.
+  const isMp4 = (src) => /\.mp4(?:[?#]|$)/i.test(src);
+  const mp4FallbackFor = (hlsSrc) => {
+    if (!hlsSrc) return null;
+    for (const el of document.querySelectorAll("[data-mp4-src]")) {
+      if (el.dataset.hlsSrc === hlsSrc && el.dataset.mp4Src) return el.dataset.mp4Src;
+    }
+    return null;
+  };
+  const playMp4 = (video, mp4Src) => {
+    const resumeAt = video.currentTime || 0;
+    const wasPlaying = !video.paused;
+    video.src = mp4Src;
+    if (resumeAt > 0) {
+      video.addEventListener(
+        "loadedmetadata",
+        () => {
+          video.currentTime = resumeAt;
+        },
+        { once: true },
+      );
+    }
+    if (wasPlaying) video.play().catch(() => {});
+  };
+
   // Mid-play fatal errors: retry the network a couple of times, recover the
-  // media pipeline once or twice, otherwise give up and let the viewer show
-  // a retry message.
-  const handleFatal = (hls, video, data, retries) => {
+  // media pipeline once or twice, otherwise switch to the reel's MP4 if it
+  // has one, or give up and let the viewer show a retry message.
+  const handleFatal = (hls, video, data, retries, mp4Src) => {
     const { ErrorTypes } = window.Hls;
     if (data.type === ErrorTypes.NETWORK_ERROR && retries.network < 3) {
       retries.network += 1;
@@ -113,6 +140,10 @@
       instances.delete(video);
       hls.destroy();
     }
+    if (mp4Src) {
+      playMp4(video, mp4Src);
+      return;
+    }
     fail(video);
   };
 
@@ -124,14 +155,40 @@
     const generation = generations.get(video);
     const isCurrent = () => generations.get(video) === generation;
 
-    if (supportsNativeHls(video)) {
+    // A reel whose host made no playlist plays its MP4 as is.
+    if (isMp4(hlsSrc)) {
       video.src = hlsSrc;
       return;
     }
 
-    await loadHlsJs();
+    const mp4Src = mp4FallbackFor(hlsSrc);
+    if (supportsNativeHls(video)) {
+      if (mp4Src) {
+        video.addEventListener(
+          "error",
+          () => {
+            if (isCurrent() && video.currentSrc === hlsSrc) playMp4(video, mp4Src);
+          },
+          { once: true },
+        );
+      }
+      video.src = hlsSrc;
+      return;
+    }
+
+    try {
+      await loadHlsJs();
+    } catch (error) {
+      if (!mp4Src) throw error;
+    }
     if (!isCurrent()) throw superseded();
-    if (!window.Hls?.isSupported()) throw new Error("HLS not supported");
+    if (!window.Hls?.isSupported()) {
+      if (mp4Src) {
+        video.src = mp4Src;
+        return;
+      }
+      throw new Error("HLS not supported");
+    }
 
     const Hls = window.Hls;
     const hls = new Hls(
@@ -172,13 +229,19 @@
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (!data.fatal || !isCurrent()) return;
         if (!settled) {
-          // Manifest never arrived: nothing to recover, report to caller.
+          // Manifest never arrived: nothing to recover. Play the MP4 if the
+          // reel has one, otherwise report to the caller.
           if (instances.get(video) === hls) instances.delete(video);
           hls.destroy();
+          if (mp4Src) {
+            video.src = mp4Src;
+            settle();
+            return;
+          }
           settle(new Error(data.type));
           return;
         }
-        handleFatal(hls, video, data, retries);
+        handleFatal(hls, video, data, retries, mp4Src);
       });
       hls.loadSource(hlsSrc);
       hls.attachMedia(video);
