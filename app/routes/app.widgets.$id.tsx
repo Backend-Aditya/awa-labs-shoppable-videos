@@ -28,7 +28,7 @@ import type {
 } from "../models/widget-kinds";
 import { getProductsByIds, listReels } from "../models/reel.server";
 import { healProcessingReels } from "../models/reel-media.server";
-import { releaseStreamAssets } from "../models/stream-assets.server";
+import { releaseVideos } from "../models/stream-assets.server";
 import { getBrand } from "../models/brand.server";
 import type { BrandConfig } from "../models/brand";
 import type { ReelConfig } from "../models/reel.server";
@@ -72,7 +72,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 
   // Videos still processing are checked with Cloudflare here too, so the
   // picker doesn't show "Processing" for one that has finished.
-  const reels = await healProcessingReels(admin, await listReels(admin), 12, (uids) => releaseStreamAssets(admin, shop.id, uids));
+  const reels = await healProcessingReels(admin, await listReels(admin), 12, (released) => releaseVideos(admin, shop.id, released));
 
   // First two tagged products per reel are enough for every preview layout
   // (filmstrip shows one, the feature/viewer panels show up to three of the
@@ -105,9 +105,11 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
         posterUrl: reel.config.posterUrl,
         hlsManifestUrl: reel.config.hlsManifestUrl,
         cloudflareStreamUid: reel.config.cloudflareStreamUid,
+        shopifyVideoId: reel.config.shopifyVideoId,
         uploadFailedAt: reel.config.uploadFailedAt,
         durationSeconds: reel.config.durationSeconds,
         coverTimeSeconds: reel.config.coverTimeSeconds,
+        mp4Url: reel.config.mp4Url || undefined,
         productIds: reel.config.productIds ?? [],
       },
     })),
@@ -531,6 +533,7 @@ function buildPreviewReels(
       posterUrl: reel.config.posterUrl,
       durationSeconds: reel.config.durationSeconds,
       coverTime: reel.config.coverTimeSeconds,
+      mp4Url: reel.config.mp4Url || undefined,
       products: reel.config.productIds
         .map((pid) => productById.get(pid))
         .filter((p): p is NonNullable<typeof p> => Boolean(p))

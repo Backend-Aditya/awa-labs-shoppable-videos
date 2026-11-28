@@ -2,7 +2,17 @@
 // file goes straight to Cloudflare by XHR. No real network: fetch and
 // XMLHttpRequest are stubbed.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { importReel, isVideoFile, MAX_UPLOAD_BYTES, replaceReelVideo, titleFromFilename, uploadNewReel, validateVideoFile } from "./upload";
+import {
+  importReel,
+  isVideoFile,
+  MAX_UPLOAD_BYTES,
+  planUpload,
+  replaceReelVideo,
+  titleFromFilename,
+  uploadCoverFrame,
+  uploadNewReel,
+  validateVideoFile,
+} from "./upload";
 
 type XhrBehaviour = "ok" | "http-error" | "network-error";
 
@@ -68,10 +78,14 @@ describe("titleFromFilename", () => {
   });
 });
 
+const MB = 1024 * 1024;
+const sized = (name: string, type: string, size: number) => ({ name, type, size }) as File;
+
 describe("validateVideoFile", () => {
-  it("accepts videos up to 200 MB", () => {
+  it("accepts videos up to 1 GB on Shopify Files (the default) and 200 MB on Cloudflare", () => {
     expect(validateVideoFile(file())).toBeNull();
-    expect(validateVideoFile({ type: "video/quicktime", size: MAX_UPLOAD_BYTES } as File)).toBeNull();
+    expect(validateVideoFile(sized("a.mov", "video/quicktime", MAX_UPLOAD_BYTES))).toBeNull();
+    expect(validateVideoFile(sized("a.mkv", "video/x-matroska", 200 * MB), "cloudflare")).toBeNull();
   });
   it("falls back to the extension when the OS reports no MIME type (Windows .mov/.mkv)", () => {
     expect(isVideoFile(new File([], "clip.MOV", { type: "" }))).toBe(true);
@@ -82,7 +96,31 @@ describe("validateVideoFile", () => {
   });
   it("rejects non-videos and oversize files", () => {
     expect(validateVideoFile(file("image/png"))).toBe("Not a video file.");
-    expect(validateVideoFile({ type: "video/mp4", size: MAX_UPLOAD_BYTES + 1 } as File)).toBe("Larger than 200 MB.");
+    expect(validateVideoFile(sized("a.mp4", "video/mp4", MAX_UPLOAD_BYTES + 1))).toBe("Larger than 1 GB.");
+    expect(validateVideoFile(sized("a.mkv", "video/x-matroska", 200 * MB + 1), "cloudflare")).toBe("Larger than 200 MB.");
+  });
+});
+
+describe("planUpload", () => {
+  it("keeps the chosen host when the file fits", () => {
+    expect(planUpload(sized("a.mp4", "video/mp4", 10 * MB), "shopify")).toEqual({ host: "shopify" });
+    expect(planUpload(sized("a.mp4", "video/mp4", 10 * MB), "cloudflare")).toEqual({ host: "cloudflare" });
+  });
+  it("moves a format Shopify can't take to Cloudflare, saying why", () => {
+    const plan = planUpload(sized("a.mkv", "video/x-matroska", 10 * MB), "shopify");
+    expect(plan.host).toBe("cloudflare");
+    expect(plan.note).toMatch(/MP4, MOV and WebM/);
+  });
+  it("moves a file too big for Cloudflare to Shopify when Shopify takes it", () => {
+    const plan = planUpload(sized("a.mp4", "video/mp4", 500 * MB), "cloudflare");
+    expect(plan.host).toBe("shopify");
+    expect(plan.note).toMatch(/200 MB/);
+  });
+  it("reads .mov with no MIME type (Windows) as a Shopify-ready file", () => {
+    expect(planUpload(sized("clip.MOV", "", 10 * MB), "shopify")).toEqual({ host: "shopify" });
+  });
+  it("can't place a big file in a format only Cloudflare takes", () => {
+    expect(planUpload(sized("a.avi", "video/x-msvideo", 300 * MB), "shopify").error).toMatch(/Convert to MP4/);
   });
 });
 
@@ -167,5 +205,63 @@ describe("replaceReelVideo", () => {
     fetchMock.mockReturnValueOnce(json({ uploadURL: "https://u" })).mockReturnValueOnce(json({}));
     await expect(replaceReelVideo("r1", file(), () => {})).rejects.toThrow("Upload failed.");
     expect(bodies().at(-1)).toEqual({ intent: "failed", reelId: "r1" });
+  });
+});
+
+describe("Shopify Files uploads", () => {
+  const TARGET = {
+    url: "https://shopify-staged-uploads.storage.googleapis.com/",
+    resourceUrl: "https://shopify-staged-uploads.storage.googleapis.com/tmp/1/clip.mp4",
+    parameters: [
+      { name: "key", value: "tmp/1/clip.mp4" },
+      { name: "policy", value: "abc" },
+    ],
+  };
+
+  it("posts the staged form (fields first, file last), then finalizes", async () => {
+    fetchMock.mockReturnValueOnce(json({ reelId: "r1", host: "shopify", target: TARGET })).mockReturnValueOnce(json({ host: "shopify" }));
+    const id = await uploadNewReel(file(), { title: "Clip", published: true, productIds: [], host: "shopify" }, () => {});
+
+    expect(id).toBe("r1");
+    expect(bodies()[0]).toEqual({
+      intent: "create",
+      title: "Clip",
+      published: true,
+      productIds: [],
+      host: "shopify",
+      file: { name: "clip.mp4", type: "video/mp4", size: 10 },
+    });
+    const xhr = FakeXhr.instances[0];
+    expect(xhr.url).toBe(TARGET.url);
+    const form = xhr.body as FormData;
+    expect([...form.keys()]).toEqual(["key", "policy", "file"]);
+    expect(bodies()[1]).toEqual({ intent: "finalize", reelId: "r1", resourceUrl: TARGET.resourceUrl, filename: "clip.mp4" });
+  });
+
+  it("discards the reel when the staged upload fails", async () => {
+    FakeXhr.behaviour = "http-error";
+    fetchMock.mockReturnValueOnce(json({ reelId: "r1", host: "shopify", target: TARGET })).mockReturnValueOnce(json({}));
+    await expect(uploadNewReel(file(), { title: "", published: true, productIds: [], host: "shopify" }, () => {})).rejects.toThrow(
+      "Upload failed.",
+    );
+    expect(bodies()[1]).toEqual({ intent: "discard", reelId: "r1" });
+  });
+
+  it("replaces through a staged target and finalizes as a replacement", async () => {
+    fetchMock.mockReturnValueOnce(json({ host: "shopify", target: TARGET })).mockReturnValueOnce(json({ host: "shopify" }));
+    await replaceReelVideo("r1", file(), () => {}, "shopify");
+    expect(bodies()[1]).toEqual({ intent: "finalize", reelId: "r1", resourceUrl: TARGET.resourceUrl, filename: "clip.mp4", replace: true });
+  });
+
+  it("uploads a cover frame and returns the new poster", async () => {
+    fetchMock
+      .mockReturnValueOnce(json({ target: TARGET }))
+      .mockReturnValueOnce(json({ posterUrl: "https://cdn.shopify.com/p.jpg" }));
+    const poster = await uploadCoverFrame("r1", new Blob([new Uint8Array(20)], { type: "image/jpeg" }), 3.5);
+    expect(poster).toBe("https://cdn.shopify.com/p.jpg");
+    expect(bodies()).toEqual([
+      { intent: "cover-target", reelId: "r1", size: 20 },
+      { intent: "cover", reelId: "r1", resourceUrl: TARGET.resourceUrl, coverTimeSeconds: 3.5 },
+    ]);
   });
 });

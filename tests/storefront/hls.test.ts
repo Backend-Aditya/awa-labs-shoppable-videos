@@ -167,3 +167,63 @@ describe("reel-hls", () => {
     expect(video.hasAttribute("src")).toBe(false);
   });
 });
+
+describe("reel-hls: MP4 fallback for Shopify-hosted reels", () => {
+  const withTrigger = () => {
+    const trigger = document.createElement("div");
+    trigger.dataset.hlsSrc = "https://x/a.m3u8";
+    trigger.dataset.mp4Src = "https://x/a.mp4";
+    document.body.appendChild(trigger);
+  };
+
+  it("plays an MP4 source directly, without hls.js", async () => {
+    await load();
+    const video = document.createElement("video");
+    await bridge().attach(video, "https://cdn.shopify.com/v/clip.mp4");
+    expect(video.getAttribute("src")).toBe("https://cdn.shopify.com/v/clip.mp4");
+    expect(FakeHls.instances).toHaveLength(0);
+  });
+
+  it("switches to the MP4 when the playlist can't load", async () => {
+    await load();
+    withTrigger();
+    const { video, hls, attaching } = await attached();
+    hls.emit("error", { fatal: true, type: "networkError" });
+    await expect(attaching).resolves.toBeUndefined();
+    expect(hls.destroy).toHaveBeenCalled();
+    expect(video.getAttribute("src")).toBe("https://x/a.mp4");
+  });
+
+  it("switches to the MP4 when playback keeps failing, instead of an error", async () => {
+    await load();
+    withTrigger();
+    const { video, hls, attaching } = await attached();
+    hls.emit("parsed", { levels: [] });
+    await attaching;
+    const errors = vi.fn();
+    video.addEventListener("awa-sv:playback-error", errors);
+    for (let i = 0; i < 4; i++) hls.emit("error", { fatal: true, type: "networkError" });
+    expect(errors).not.toHaveBeenCalled();
+    expect(video.getAttribute("src")).toBe("https://x/a.mp4");
+  });
+
+  it("uses the MP4 where hls.js isn't supported", async () => {
+    await load();
+    withTrigger();
+    FakeHls.isSupported = () => false;
+    try {
+      const video = document.createElement("video");
+      await bridge().attach(video, "https://x/a.m3u8");
+      expect(video.getAttribute("src")).toBe("https://x/a.mp4");
+    } finally {
+      FakeHls.isSupported = () => true;
+    }
+  });
+
+  it("without an MP4, a failing playlist still rejects as before", async () => {
+    await load();
+    const { hls, attaching } = await attached();
+    hls.emit("error", { fatal: true, type: "networkError" });
+    await expect(attaching).rejects.toThrow("networkError");
+  });
+});

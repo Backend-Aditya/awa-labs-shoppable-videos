@@ -10,7 +10,11 @@ import { mapLimit } from "../lib/concurrency";
 import { log } from "../lib/logger.server";
 import { deriveReelStatus } from "../models/reel-status";
 import { healProcessingReels } from "../models/reel-media.server";
-import { releaseStreamAssets } from "../models/stream-assets.server";
+import { releaseVideos } from "../models/stream-assets.server";
+import { canUseShopifyFiles } from "../models/shopify-files.server";
+import { DEFAULT_VIDEO_HOST, HOST_LIMITS, isReplacing, videoHostOf } from "../models/video-hosting";
+import type { VideoHost } from "../models/video-hosting";
+import { HostPicker } from "../components/reels/HostPicker";
 import { deleteReelEverywhere } from "../models/reel-lifecycle.server";
 import { getOrCreateShop } from "../models/shop.server";
 import { getViewCountsByReel, reelKey } from "../models/analytics.server";
@@ -19,9 +23,9 @@ import { classifyImportLink } from "../models/video-link";
 import {
   importReel,
   isVideoFile,
+  planUpload,
   titleFromFilename,
   uploadNewReel,
-  validateVideoFile,
 } from "../components/reels/upload";
 import styles from "../components/reels/reels.module.css";
 import { handleRovingKeys } from "../components/widget-editor/controls";
@@ -30,16 +34,21 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
   const shop = await getOrCreateShop(session.shop);
   const [reels, views] = await Promise.all([listReels(admin), getViewCountsByReel(shop.id)]);
-  const healed = await healProcessingReels(admin, reels, 12, (uids) => releaseStreamAssets(admin, shop.id, uids));
+  const healed = await healProcessingReels(admin, reels, 12, (released) => releaseVideos(admin, shop.id, released));
   return {
+    // Shopify Files needs the app's write_files permission (approved when
+    // the merchant accepts the updated permissions).
+    filesReady: canUseShopifyFiles(session.scope),
     reels: healed.map((reel) => ({
       id: reel.id,
       key: reelKey(reel.id),
       title: reel.title,
       published: reel.published,
       status: deriveReelStatus(reel.config),
-      replacing: Boolean(reel.config.replacingStreamUid),
+      replacing: isReplacing(reel.config),
+      host: videoHostOf(reel.config),
       posterUrl: reel.config.posterUrl ?? null,
+      mp4Url: reel.config.mp4Url || null,
       coverTime: reel.config.coverTimeSeconds ?? 0,
       duration: reel.config.durationSeconds ?? 0,
       productCount: reel.config.productIds?.length ?? 0,
@@ -125,7 +134,7 @@ const FILTERS: { id: Filter; label: string; test: (r: LibraryReel) => boolean }[
 const numericId = (key: string) => Number(key) || 0;
 
 export default function ReelsLibrary() {
-  const { reels } = useLoaderData<typeof loader>();
+  const { reels, filesReady } = useLoaderData<typeof loader>();
   const navigate = useNavigate();
   // New uploads show "Processing" until Stream finishes. The loader asks
   // Cloudflare directly (healProcessingReels), so re-check every 5s while
@@ -464,8 +473,8 @@ export default function ReelsLibrary() {
 
       </div>
 
-      <UploadModal initialFiles={pendingFiles} onClear={() => setPendingFiles([])} />
-      <ImportModal />
+      <UploadModal initialFiles={pendingFiles} onClear={() => setPendingFiles([])} filesReady={filesReady} />
+      <ImportModal filesReady={filesReady} />
       <s-modal id="bulk-delete-modal" heading={`Delete ${deleteCount} video${deleteCount === 1 ? "" : "s"}?`}>
         <s-paragraph>
           They&rsquo;ll be removed from your store, from any widget showing them, and from their tagged products. This
@@ -536,7 +545,9 @@ function ReelTile({
   onOpen: () => void;
 }) {
   const [hovering, setHovering] = useState(false);
+  // Hover preview: Stream's animated GIF, or the MP4 itself for Shopify videos.
   const gif = hovering ? animatedPreviewUrl(reel.posterUrl ?? undefined, reel.coverTime) : null;
+  const clip = hovering && !gif && reel.mp4Url && reel.status === "ready" ? `${reel.mp4Url}#t=${reel.coverTime || 0}` : null;
   return (
     <li className={styles.tile} data-selected={selected || undefined} data-selecting={selecting || undefined}>
       <button
@@ -560,6 +571,7 @@ function ReelTile({
             </span>
           )}
           {gif && <img className={styles.posterGif} src={gif} alt="" />}
+          {clip && <video className={styles.posterVideo} src={clip} autoPlay muted loop playsInline aria-hidden="true" />}
           <span className={styles.tileTop}>
             <StatusPill reel={reel} />
           </span>
@@ -680,7 +692,6 @@ type QueueItem = {
   state: "ready" | "uploading" | "done" | "error";
   progress: number;
   error?: string;
-  invalid?: string;
 };
 
 type PickedProduct = { id: string; title: string; imageUrl: string | null };
@@ -734,7 +745,7 @@ function ProductChips({ products, onPick, onRemove }: { products: PickedProduct[
   );
 }
 
-function UploadModal({ initialFiles, onClear }: { initialFiles: File[]; onClear: () => void }) {
+function UploadModal({ initialFiles, onClear, filesReady }: { initialFiles: File[]; onClear: () => void; filesReady: boolean }) {
   const shopify = useAppBridge();
   const { revalidate } = useRevalidator();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -742,7 +753,12 @@ function UploadModal({ initialFiles, onClear }: { initialFiles: File[]; onClear:
   const [published, setPublished] = useState(true);
   const [running, setRunning] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [host, setHost] = useState<VideoHost>(filesReady ? DEFAULT_VIDEO_HOST : "cloudflare");
   const { products, setProducts, pick } = useProductPicker();
+  const chosenHost: VideoHost = filesReady ? host : "cloudflare";
+  // Where each file goes for the chosen host (a file the host can't take
+  // switches to the other one, with a note), or why it can't be uploaded.
+  const planOf = (item: QueueItem) => planUpload(item.file, chosenHost);
 
   const addFiles = (files: File[]) =>
     setQueue((prev) => [
@@ -753,7 +769,6 @@ function UploadModal({ initialFiles, onClear }: { initialFiles: File[]; onClear:
         title: titleFromFilename(file.name),
         state: "ready" as const,
         progress: 0,
-        invalid: validateVideoFile(file) ?? undefined,
       })),
     ]);
 
@@ -789,12 +804,19 @@ function UploadModal({ initialFiles, onClear }: { initialFiles: File[]; onClear:
     let succeeded = 0;
     for (const { id } of queue) {
       const item = queueRef.current.find((q) => q.id === id);
-      if (!item || item.state === "done" || item.invalid) continue;
+      if (!item || item.state === "done") continue;
+      const plan = planOf(item);
+      if (plan.error) continue;
       update(item.id, { state: "uploading", progress: 0, error: undefined });
       try {
         await uploadNewReel(
           item.file,
-          { title: item.title.trim() || titleFromFilename(item.file.name), published, productIds: products.map((p) => p.id) },
+          {
+            title: item.title.trim() || titleFromFilename(item.file.name),
+            published,
+            productIds: products.map((p) => p.id),
+            host: plan.host,
+          },
           (progress) => update(item.id, { progress }),
         );
         update(item.id, { state: "done", progress: 1 });
@@ -812,7 +834,7 @@ function UploadModal({ initialFiles, onClear }: { initialFiles: File[]; onClear:
     }
   };
 
-  const pending = queue.filter((q) => q.state !== "done" && !q.invalid).length;
+  const pending = queue.filter((q) => q.state !== "done" && !planOf(q).error).length;
   const allDone = queue.length > 0 && pending === 0 && queue.some((q) => q.state === "done");
 
   const reset = () => {
@@ -820,6 +842,7 @@ function UploadModal({ initialFiles, onClear }: { initialFiles: File[]; onClear:
     setQueue([]);
     setProducts([]);
     setPublished(true);
+    setHost(filesReady ? DEFAULT_VIDEO_HOST : "cloudflare");
   };
 
   return (
@@ -852,7 +875,7 @@ function UploadModal({ initialFiles, onClear }: { initialFiles: File[]; onClear:
             <span>MP4</span>
             <span>MOV</span>
             <span>WebM</span>
-            <span>Up to 200 MB each</span>
+            <span>Up to {HOST_LIMITS[chosenHost].maxLabel} each</span>
             <span>Vertical 9:16 looks best</span>
           </span>
         </button>
@@ -868,9 +891,13 @@ function UploadModal({ initialFiles, onClear }: { initialFiles: File[]; onClear:
           }}
         />
 
+        <HostPicker value={chosenHost} onChange={setHost} filesReady={filesReady} disabled={running} />
+
         {queue.length > 0 && (
           <ul className={styles.queue}>
-            {queue.map((item) => (
+            {queue.map((item) => {
+              const plan = planOf(item);
+              return (
               <li key={item.id} className={styles.queueItem} data-state={item.state}>
                 <span className={styles.queueIcon}>
                   {item.state === "done" ? <CheckIcon /> : <VideoIcon />}
@@ -884,8 +911,8 @@ function UploadModal({ initialFiles, onClear }: { initialFiles: File[]; onClear:
                     onChange={(e) => update(item.id, { title: e.currentTarget.value })}
                   />
                   <span className={styles.queueMeta}>
-                    {item.invalid ? (
-                      <span data-error>{item.invalid}</span>
+                    {plan.error && item.state !== "done" ? (
+                      <span data-error>{plan.error}</span>
                     ) : item.state === "error" ? (
                       <span data-error>{item.error}</span>
                     ) : item.state === "uploading" ? (
@@ -893,7 +920,10 @@ function UploadModal({ initialFiles, onClear }: { initialFiles: File[]; onClear:
                     ) : item.state === "done" ? (
                       "Uploaded and processing"
                     ) : (
-                      `${item.file.name} · ${(item.file.size / 1024 / 1024).toFixed(1)} MB`
+                      <>
+                        {`${item.file.name} · ${(item.file.size / 1024 / 1024).toFixed(1)} MB`}
+                        {plan.note && <span className={styles.hint}>{plan.note}</span>}
+                      </>
                     )}
                   </span>
                   {(item.state === "uploading" || item.state === "done") && (
@@ -913,7 +943,8 @@ function UploadModal({ initialFiles, onClear }: { initialFiles: File[]; onClear:
                   </button>
                 )}
               </li>
-            ))}
+              );
+            })}
           </ul>
         )}
 
@@ -965,7 +996,7 @@ function defaultImportTitle(link: ReturnType<typeof classifyImportLink>, platfor
   return `${platform ?? "Imported"} video`;
 }
 
-function ImportModal() {
+function ImportModal({ filesReady }: { filesReady: boolean }) {
   const shopify = useAppBridge();
   const navigate = useNavigate();
   const [url, setUrl] = useState("");
@@ -974,6 +1005,7 @@ function ImportModal() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [rights, setRights] = useState(false);
+  const [host, setHost] = useState<VideoHost>(filesReady ? DEFAULT_VIDEO_HOST : "cloudflare");
   const { products, setProducts, pick } = useProductPicker();
   const link = classifyImportLink(url);
   const importable = link.kind === "social" || link.kind === "file";
@@ -1000,6 +1032,7 @@ function ImportModal() {
         title: title.trim() || (link.kind === "file" ? defaultImportTitle(link, platform) : ""),
         published,
         productIds: products.map((p) => p.id),
+        host: filesReady ? host : "cloudflare",
       });
       shopify.modal.hide("import-modal");
       shopify.toast.show(link.kind === "file" ? "Importing your video. It will be ready shortly." : "Video imported and processing");
@@ -1023,6 +1056,7 @@ function ImportModal() {
         setProducts([]);
         setPublished(true);
         setRights(false);
+        setHost(filesReady ? DEFAULT_VIDEO_HOST : "cloudflare");
       }}
     >
       <form
@@ -1058,6 +1092,7 @@ function ImportModal() {
           />
         </label>
         <ProductChips products={products} onPick={pick} onRemove={(id) => setProducts((p) => p.filter((x) => x.id !== id))} />
+        <HostPicker value={filesReady ? host : "cloudflare"} onChange={setHost} filesReady={filesReady} disabled={busy} compact />
         <label className={styles.switchRow} htmlFor="import-publish">
           <span className={styles.fieldLabel}>Publish when ready</span>
           <input

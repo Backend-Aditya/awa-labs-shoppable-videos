@@ -3,6 +3,8 @@ import { log } from "../lib/logger.server";
 import { deleteStreamVideo, getCloudflareConfig } from "./cloudflare-stream.server";
 import type { AdminGraphqlClient } from "./reel.server";
 import { listReels } from "./reel.server";
+import { deleteShopifyFiles } from "./shopify-files.server";
+import type { ReleasedVideos } from "./reel-media.server";
 
 // Bookkeeping for Cloudflare Stream videos. Stream bills per stored minute,
 // so a video must be deleted once nothing uses it, but duplicated reels
@@ -42,6 +44,36 @@ export async function releaseStreamAssets(
   } catch (error) {
     log.error("stream.release_failed", { shopId, uids: candidates }, error);
   }
+}
+
+// Shopify Files videos the app uploaded for reels, deleted the same way
+// once no reel uses them (a duplicated reel shares its original's file).
+// Files cost the merchant nothing, but leaving orphans clutters their
+// Content > Files. Never throws.
+export async function releaseShopifyVideos(
+  admin: AdminGraphqlClient,
+  shopId: string,
+  ids: (string | undefined | null)[],
+): Promise<void> {
+  const candidates = [...new Set(ids.filter((id): id is string => Boolean(id)))];
+  if (candidates.length === 0) return;
+  try {
+    const inUse = new Set(
+      (await listReels(admin)).flatMap((r) => [r.config.shopifyVideoId, r.config.replacingShopifyVideoId]).filter(Boolean),
+    );
+    const unused = candidates.filter((id) => !inUse.has(id));
+    if (unused.length === 0) return;
+    await deleteShopifyFiles(admin, unused);
+    log.info("files.video_deleted", { shopId, ids: unused });
+  } catch (error) {
+    log.error("files.release_failed", { shopId, ids: candidates }, error);
+  }
+}
+
+// Both hosts at once: what healProcessingReels and the lifecycle hand back.
+export async function releaseVideos(admin: AdminGraphqlClient, shopId: string, released: ReleasedVideos): Promise<void> {
+  await releaseStreamAssets(admin, shopId, released.streamUids);
+  await releaseShopifyVideos(admin, shopId, released.shopifyFileIds);
 }
 
 // Deletes a video the app just created but never attached to anything

@@ -14,7 +14,7 @@
   // Stream thumbnails accept ?height=; the avatar is tiny, so don't pull
   // the full-resolution frame for it.
   const sizedPoster = (url, height) => {
-    if (!url || !/cloudflarestream\.com|videodelivery\.net/i.test(url) || /[?&]height=/i.test(url)) return url;
+    if (!url || !/cloudflarestream\.com|videodelivery\.net|cdn\.shopify\.com\//i.test(url) || /[?&]height=/i.test(url)) return url;
     return `${url}${url.includes("?") ? "&" : "?"}height=${height}`;
   };
 

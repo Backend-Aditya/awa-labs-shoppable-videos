@@ -30,6 +30,8 @@ export interface PreviewReel {
   posterUrl?: string;
   durationSeconds?: number;
   coverTime?: number;
+  // Shopify-hosted videos: played on hover in place of Stream's GIF.
+  mp4Url?: string;
   products: PreviewProduct[];
 }
 
@@ -86,6 +88,7 @@ function Poster({
   playing?: boolean;
 }) {
   const gif = playing ? animatedPreviewUrl(reel.posterUrl, reel.coverTime) : null;
+  const clip = playing && !gif && reel.mp4Url ? `${reel.mp4Url}#t=${reel.coverTime ?? 0}` : null;
   return (
     <div
       className={`${styles.poster} ${className ?? ""}`}
@@ -94,6 +97,7 @@ function Poster({
       }}
     >
       {gif && <img className={styles.posterGif} src={gif} alt="" />}
+      {clip && <video className={styles.posterGif} src={clip} autoPlay muted loop playsInline aria-hidden="true" />}
     </div>
   );
 }

@@ -56,6 +56,12 @@ describe("reel-poster", () => {
     expect(img.getAttribute("fetchpriority")).toBe("high");
   });
 
+  it("sizes a Shopify-hosted video's preview image the same way", async () => {
+    const img = await poster("https://cdn.shopify.com/s/files/1/0001/files/preview_images/clip.jpg?v=17", { srcset_heights: "480" });
+    expect(img.getAttribute("src")).toBe("https://cdn.shopify.com/s/files/1/0001/files/preview_images/clip.jpg?v=17&height=800");
+    expect(img.getAttribute("srcset")).toContain("v=17&height=480 270w");
+  });
+
   it("leaves other URLs untouched and lazy", async () => {
     const img = await poster("https://cdn.test/p.jpg", { srcset_heights: "480" });
     expect(img.getAttribute("src")).toBe("https://cdn.test/p.jpg");

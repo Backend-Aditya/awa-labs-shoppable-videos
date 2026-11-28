@@ -8,6 +8,16 @@ export interface ReelConfig {
   // Stream uid of a replacement upload still processing. The current video
   // stays live until it's ready (see reel-media.server.ts applyReadyVideo).
   replacingStreamUid?: string;
+  // Shopify-hosted video (Content > Files), the alternative to Stream: the
+  // Video file's gid, and a replacement still processing. See
+  // video-hosting.ts. A reel has one host at a time; a replacement on the
+  // other host switches it once ready.
+  shopifyVideoId?: string;
+  replacingShopifyVideoId?: string;
+  // A progressive MP4 rendition (Shopify videos): the admin preview, the
+  // storefront's fallback when HLS can't play, and the VideoObject's
+  // contentUrl.
+  mp4Url?: string;
   // Second of the video used as the poster/cover frame.
   coverTimeSeconds?: number;
   productIds: string[];

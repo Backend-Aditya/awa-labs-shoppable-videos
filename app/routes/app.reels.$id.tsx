@@ -15,7 +15,12 @@ import {
 import type { ReelConfig } from "../models/reel.server";
 import { deriveReelStatus } from "../models/reel-status";
 import { healProcessingReels } from "../models/reel-media.server";
-import { releaseStreamAssets } from "../models/stream-assets.server";
+import { releaseVideos } from "../models/stream-assets.server";
+import { canUseShopifyFiles } from "../models/shopify-files.server";
+import { DEFAULT_VIDEO_HOST, HOST_INFO, isReplacing, videoHostOf } from "../models/video-hosting";
+import type { VideoHost } from "../models/video-hosting";
+import { HostPicker } from "../components/reels/HostPicker";
+import { captureFrame, captureThumbnails } from "../components/reels/video-frames";
 import { deleteReelEverywhere } from "../models/reel-lifecycle.server";
 import { formatDuration, isStreamThumbnail, posterAt, sanitizeProductTimes } from "../models/reel-media";
 import { ProductMoments, momentKey } from "../components/reels/ProductMoments";
@@ -29,7 +34,7 @@ import { Card, Field, TextInput, handleRovingKeys } from "../components/widget-e
 import { SortableList } from "../components/SortableList";
 import { useEditorGuards } from "../components/useEditorGuards";
 import { ViewsChart } from "../components/ViewsChart";
-import { replaceReelVideo, validateVideoFile } from "../components/reels/upload";
+import { planUpload, replaceReelVideo, uploadCoverFrame } from "../components/reels/upload";
 import editorStyles from "../components/widget-editor/editor.module.css";
 import styles from "../components/reels/editor.module.css";
 
@@ -41,7 +46,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const shop = await getOrCreateShop(session.shop);
   const found = await getReel(admin, toGid(params.id!));
   if (!found) throw new Response("Video not found", { status: 404 });
-  const [reel] = await healProcessingReels(admin, [found], 1, (uids) => releaseStreamAssets(admin, shop.id, uids));
+  const [reel] = await healProcessingReels(admin, [found], 1, (released) => releaseVideos(admin, shop.id, released));
 
   let productsError = false;
   const [products, stats, widgets] = await Promise.all([
@@ -59,6 +64,7 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const byId = new Map(products.map((p) => [p.id, p]));
   return {
     reel,
+    filesReady: canUseShopifyFiles(session.scope),
     productsError,
     currencyCode: products.find((p) => p.priceRange)?.priceRange?.currencyCode ?? null,
     status: deriveReelStatus(reel.config),
@@ -169,7 +175,12 @@ export const action = async ({ request, params }: ActionFunctionArgs): Promise<A
 
     if (intent === "duplicate") {
       // Same Stream video, separate catalogue entry; starts as a draft.
-      const copyConfig: ReelConfig = { ...reel.config, replacingStreamUid: undefined, uploadFailedAt: undefined };
+      const copyConfig: ReelConfig = {
+        ...reel.config,
+        replacingStreamUid: undefined,
+        replacingShopifyVideoId: undefined,
+        uploadFailedAt: undefined,
+      };
       const copyTitle = `${reel.title.slice(0, 112)} (copy)`;
       const copy = await upsertReel(admin, generateReelHandle(copyTitle), copyTitle, false, copyConfig);
       if (reel.config.productIds.length > 0) {
@@ -229,7 +240,8 @@ type TabId = (typeof TABS)[number]["id"];
 
 export default function ReelEditor() {
   const data = useLoaderData<typeof loader>();
-  const { reel, status, stats, usedIn } = data;
+  const { reel, status, stats, usedIn, filesReady } = data;
+  const host = videoHostOf(reel.config);
   const kpis = deriveKpis({ ...stats, revenue: 0 });
   const navigate = useNavigate();
   const shopify = useAppBridge();
@@ -246,6 +258,8 @@ export default function ReelEditor() {
     TABS.some((t) => t.id === requestedTab) ? (requestedTab as TabId) : "details",
   );
   const [replaceProgress, setReplaceProgress] = useState<number | null>(null);
+  const [replaceHost, setReplaceHost] = useState<VideoHost>(filesReady ? DEFAULT_VIDEO_HOST : "cloudflare");
+  const [coverSaving, setCoverSaving] = useState(false);
 
   const baselineKey = comparable(baseline);
   useEffect(() => setState(baseline), [baselineKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -253,7 +267,7 @@ export default function ReelEditor() {
   const dirty = comparable(state) !== baselineKey;
   const productsTouched =
     JSON.stringify(state.products.map((p) => p.id)) !== JSON.stringify(baseline.products.map((p) => p.id));
-  const saving = saveFetcher.state !== "idle";
+  const saving = saveFetcher.state !== "idle" || coverSaving;
   const update = (patch: Partial<EditorState>) => setState((prev) => ({ ...prev, ...patch }));
 
   useEffect(() => {
@@ -279,22 +293,42 @@ export default function ReelEditor() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- allowNextNavigation only flips a ref
   }, [actionFetcher.state, actionFetcher.data, navigate, shopify]);
 
-  // While Stream is still processing, re-check every 10s so the page flips
-  // to "Ready" on its own (the loader asks Cloudflare directly).
-  const waiting = status === "processing" || Boolean(reel.config.replacingStreamUid);
+  // While the host is still processing, re-check every 10s so the page
+  // flips to "Ready" on its own (the loader asks Cloudflare or Shopify).
+  const replacing = isReplacing(reel.config);
+  const waiting = status === "processing" || replacing;
   useEffect(() => {
     if (!waiting || dirty) return;
     const timer = setInterval(() => revalidate(), 10_000);
     return () => clearInterval(timer);
   }, [waiting, dirty, revalidate]);
 
-  const save = () => {
+  // Shopify videos have no frame URLs: a new cover frame is captured here
+  // and uploaded as the video's preview image before the rest is saved.
+  const coverChanged =
+    host === "shopify" && Boolean(reel.config.mp4Url) && Math.abs(state.coverTimeSeconds - baseline.coverTimeSeconds) > 0.05;
+
+  const save = async () => {
+    let coverTimeSeconds = state.coverTimeSeconds;
+    if (coverChanged) {
+      setCoverSaving(true);
+      try {
+        const frame = await captureFrame(reel.config.mp4Url!, state.coverTimeSeconds);
+        const poster = await uploadCoverFrame(reel.id, frame, state.coverTimeSeconds);
+        if (!poster) shopify.toast.show("Cover saved. Shopify is still processing the image");
+      } catch {
+        coverTimeSeconds = baseline.coverTimeSeconds;
+        shopify.toast.show("Couldn't update the cover image. Try again in a moment.", { isError: true });
+      } finally {
+        setCoverSaving(false);
+      }
+    }
     saveFetcher.submit(
       JSON.stringify({
         title: state.title,
         published: state.published,
         ...(productsTouched ? { productIds: state.products.map((p) => p.id) } : {}),
-        coverTimeSeconds: state.coverTimeSeconds,
+        coverTimeSeconds,
         linkLabel: state.linkLabel,
         linkUrl: state.linkUrl,
         seoTitle: state.seoTitle,
@@ -316,14 +350,15 @@ export default function ReelEditor() {
   };
 
   const replace = async (file: File) => {
-    const invalid = validateVideoFile(file);
-    if (invalid) {
-      shopify.toast.show(invalid, { isError: true });
+    const plan = planUpload(file, filesReady ? replaceHost : "cloudflare");
+    if (plan.error) {
+      shopify.toast.show(plan.error, { isError: true });
       return;
     }
+    if (plan.note) shopify.toast.show(plan.note);
     setReplaceProgress(0);
     try {
-      await replaceReelVideo(reel.id, file, setReplaceProgress);
+      await replaceReelVideo(reel.id, file, setReplaceProgress, plan.host);
       shopify.toast.show("New video uploaded. Your current video stays live until it's ready");
       revalidate();
     } catch (e) {
@@ -344,7 +379,12 @@ export default function ReelEditor() {
       <s-link slot="breadcrumb-actions" href="/app/reels">
         Reels
       </s-link>
-      <s-button slot="secondary-actions" onClick={() => fileRef.current?.click()} disabled={replaceProgress !== null}>
+      <s-button
+        slot="secondary-actions"
+        commandFor="replace-video-modal"
+        command="--show"
+        disabled={replaceProgress !== null}
+      >
         Replace video
       </s-button>
       <s-button
@@ -366,7 +406,10 @@ export default function ReelEditor() {
         onChange={(e) => {
           const file = e.currentTarget.files?.[0];
           e.currentTarget.value = "";
-          if (file) replace(file);
+          if (file) {
+            shopify.modal.hide("replace-video-modal");
+            replace(file);
+          }
         }}
       />
 
@@ -398,7 +441,7 @@ export default function ReelEditor() {
               <p className={editorStyles.hint}>
                 {replaceProgress !== null
                   ? `Uploading new video ${Math.round(replaceProgress * 100)}%`
-                  : reel.config.replacingStreamUid
+                  : replacing
                     ? "Processing your new video. The current one stays live until it's ready."
                     : status === "processing"
                       ? "Usually takes under a minute. This page updates on its own."
@@ -470,6 +513,7 @@ export default function ReelEditor() {
             {tab === "cover" && (
               <CoverTab
                 posterUrl={reel.config.posterUrl ?? null}
+                videoUrl={host === "shopify" && status === "ready" ? reel.config.mp4Url || null : null}
                 duration={reel.config.durationSeconds ?? 0}
                 value={state.coverTimeSeconds}
                 onChange={(coverTimeSeconds) => update({ coverTimeSeconds })}
@@ -483,7 +527,18 @@ export default function ReelEditor() {
           <div className={styles.side}>
             <section className={styles.playerCard}>
               <div className={styles.player}>
-                {reel.config.cloudflareStreamUid && status === "ready" ? (
+                {host === "shopify" && status === "ready" ? (
+                  // eslint-disable-next-line jsx-a11y/media-has-caption -- the merchant's own upload, previewed; it has no caption track
+                  <video
+                    key={reel.config.shopifyVideoId}
+                    src={reel.config.mp4Url || reel.config.hlsManifestUrl}
+                    poster={posterNow ?? undefined}
+                    title={`Preview of ${reel.title}`}
+                    controls
+                    playsInline
+                    preload="metadata"
+                  />
+                ) : reel.config.cloudflareStreamUid && status === "ready" ? (
                   <iframe
                     src={`https://iframe.videodelivery.net/${encodeURIComponent(reel.config.cloudflareStreamUid)}?poster=${encodeURIComponent(posterNow ?? "")}`}
                     title={`Preview of ${reel.title}`}
@@ -497,6 +552,21 @@ export default function ReelEditor() {
                   </div>
                 )}
               </div>
+              {host && (
+                <p className={styles.hosting}>
+                  <span>
+                    Hosted on <span className={styles.hostingName}>{HOST_INFO[host].name}</span>
+                  </span>
+                  {host === "shopify" && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <s-link href="shopify://admin/content/files?media_type=VIDEO" target="_blank">
+                        View in Files
+                      </s-link>
+                    </>
+                  )}
+                </p>
+              )}
               <ShopPreview state={state} />
             </section>
 
@@ -559,6 +629,22 @@ export default function ReelEditor() {
           </div>
         </div>
       </div>
+
+      <s-modal id="replace-video-modal" heading="Replace video">
+        <div className={styles.replaceBody}>
+          <s-paragraph>
+            Your current video stays live until the new one has finished processing. Products, cover settings and stats are
+            kept.
+          </s-paragraph>
+          <HostPicker value={filesReady ? replaceHost : "cloudflare"} onChange={setReplaceHost} filesReady={filesReady} />
+        </div>
+        <s-button slot="primary-action" variant="primary" onClick={() => fileRef.current?.click()}>
+          Choose video
+        </s-button>
+        <s-button slot="secondary-actions" commandFor="replace-video-modal" command="--hide">
+          Cancel
+        </s-button>
+      </s-modal>
 
       <s-modal id="delete-reel-modal" heading="Delete this video?">
         <s-paragraph>
@@ -771,15 +857,21 @@ function IconButton({
 
 function CoverTab({
   posterUrl,
+  videoUrl,
   duration,
   value,
   onChange,
 }: {
   posterUrl: string | null;
+  // Shopify-hosted videos: frames are drawn from this MP4 instead.
+  videoUrl: string | null;
   duration: number;
   value: number;
   onChange: (seconds: number) => void;
 }) {
+  if (videoUrl && duration > 0) {
+    return <VideoCoverPicker videoUrl={videoUrl} posterUrl={posterUrl} duration={duration} value={value} onChange={onChange} />;
+  }
   if (!posterUrl || !isStreamThumbnail(posterUrl) || duration <= 0) {
     return (
       <Card title="Cover image">
@@ -820,6 +912,97 @@ function CoverTab({
               </button>
             ))}
           </div>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+const suggestedFrames = (duration: number) =>
+  Array.from({ length: 6 }, (_, i) => Math.round((((i + 0.5) * duration) / 6) * 10) / 10);
+
+// The cover picker for Shopify-hosted videos: the preview is the video
+// itself, paused on the chosen second; suggested frames are drawn from it
+// in the browser. The chosen frame is uploaded as the video's preview
+// image on save.
+function VideoCoverPicker({
+  videoUrl,
+  posterUrl,
+  duration,
+  value,
+  onChange,
+}: {
+  videoUrl: string;
+  posterUrl: string | null;
+  duration: number;
+  value: number;
+  onChange: (seconds: number) => void;
+}) {
+  const previewRef = useRef<HTMLVideoElement>(null);
+  const frames = useMemo(() => suggestedFrames(duration), [duration]);
+  const [thumbs, setThumbs] = useState<string[] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setThumbs(null);
+    captureThumbnails(videoUrl, frames)
+      .then((urls) => !cancelled && setThumbs(urls))
+      .catch(() => !cancelled && setThumbs([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [videoUrl, frames]);
+
+  useEffect(() => {
+    const video = previewRef.current;
+    if (video && Math.abs(video.currentTime - value) > 0.05) video.currentTime = value;
+  }, [value]);
+
+  return (
+    <Card title="Cover image" description="The still shown before the video plays, in widgets, search results and link previews.">
+      <div className={styles.coverLayout}>
+        <video
+          ref={previewRef}
+          className={styles.coverPreview}
+          src={videoUrl}
+          poster={posterUrl ?? undefined}
+          onLoadedMetadata={(e) => {
+            e.currentTarget.currentTime = value;
+          }}
+          muted
+          playsInline
+          preload="auto"
+          aria-label="Selected cover frame"
+        />
+        <div className={styles.coverControls}>
+          <Field label={`Frame at ${formatDuration(value) || "0:00"}`} htmlFor="cover-range">
+            <input
+              id="cover-range"
+              className={editorStyles.range}
+              type="range"
+              min={0}
+              max={Math.max(duration - 0.1, 0)}
+              step={0.1}
+              value={value}
+              onChange={(e) => onChange(Number(e.currentTarget.value))}
+            />
+          </Field>
+          <span className={editorStyles.label}>Suggested frames</span>
+          <div className={styles.frames}>
+            {frames.map((t, i) => (
+              <button
+                key={t}
+                type="button"
+                className={styles.frame}
+                aria-pressed={Math.abs(t - value) < 0.25}
+                aria-label={`Use frame at ${formatDuration(t)}`}
+                onClick={() => onChange(t)}
+              >
+                {thumbs?.[i] ? <img src={thumbs[i]} alt="" /> : <span className={styles.frameTime}>{formatDuration(t)}</span>}
+              </button>
+            ))}
+          </div>
+          <p className={editorStyles.hint}>Saved as the video&rsquo;s preview image in Shopify Files too.</p>
         </div>
       </div>
     </Card>
