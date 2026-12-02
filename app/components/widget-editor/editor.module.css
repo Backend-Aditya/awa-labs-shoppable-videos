@@ -87,6 +87,18 @@
   .shellDrawer .tabPanel > .deviceBar {
     grid-column: 1 / -1;
   }
+  /* Design and Shopping tabs wrap everything in one stack: give it the
+     whole row, then flow its collapsible sections into two columns.
+     Anything else in it (device bar, Quick start) spans both. */
+  .shellDrawer .tabPanel > .designStack {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+  .shellDrawer .designStack > :not(.section) {
+    grid-column: 1 / -1;
+  }
 }
 
 /* ---------- status bar ---------- */
