@@ -6,16 +6,16 @@ import styles from "./drawer.module.css";
 
 export type PreviewSize = "side" | "wide";
 
-const STORAGE_KEY = "awa:widget-editor:preview";
+const DEFAULT_STORAGE_KEY = "awa:widget-editor:preview";
 
 interface Stored {
   open: boolean;
   size: PreviewSize;
 }
 
-function readStored(): Stored {
+function readStored(key: string): Stored {
   try {
-    const raw = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "null") as Partial<Stored> | null;
+    const raw = JSON.parse(window.localStorage.getItem(key) ?? "null") as Partial<Stored> | null;
     return { open: raw?.open === true, size: raw?.size === "wide" ? "wide" : "side" };
   } catch {
     return { open: false, size: "side" };
@@ -79,23 +79,23 @@ function withTransition(update: () => void) {
  * Open/size state for the editor's preview pane, remembered across visits
  * so a merchant who likes the preview open keeps it open.
  */
-export function usePreviewDrawer() {
+export function usePreviewDrawer(storageKey: string = DEFAULT_STORAGE_KEY) {
   const [state, setState] = useState<Stored>({ open: false, size: "side" });
   const loaded = useRef(false);
 
   useEffect(() => {
-    setState(readStored());
+    setState(readStored(storageKey));
     loaded.current = true;
-  }, []);
+  }, [storageKey]);
 
   useEffect(() => {
     if (!loaded.current) return;
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+      window.localStorage.setItem(storageKey, JSON.stringify(state));
     } catch {
       // Private mode or storage full: the pane just won't remember.
     }
-  }, [state]);
+  }, [state, storageKey]);
 
   const setOpen = useCallback((open: boolean) => withTransition(() => setState((s) => ({ ...s, open }))), []);
   const setSize = useCallback((size: PreviewSize) => withTransition(() => setState((s) => ({ ...s, size }))), []);

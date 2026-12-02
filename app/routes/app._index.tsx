@@ -85,6 +85,8 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
 type Data = ReturnType<typeof useLoaderData<typeof loader>>;
 
 const EMBED_KEY = "awa-sv-embed-opened";
+// Optional setup steps the merchant chose to skip (e.g. brand colors).
+const SKIPPED_KEY = "awa-sv-checklist-skipped";
 const CHECKLIST_DONE_KEY = "awa-sv-checklist-complete";
 
 export default function Dashboard() {
@@ -345,6 +347,7 @@ function Checklist({ data, theme }: { data: Data; theme: ThemeStatus | null }) {
   const navigate = useNavigate();
   const [embedOpened, setEmbedOpened] = useState(false);
   const [dismissed, setDismissed] = useState(false);
+  const [brandSkipped, setBrandSkipped] = useState(false);
   // The card is hidden until the saved "hidden" flag has been read and the
   // theme has reported its state (or a short wait has passed), so it never
   // renders as "Get set up" for a moment and then disappears or recounts.
@@ -353,6 +356,7 @@ function Checklist({ data, theme }: { data: Data; theme: ThemeStatus | null }) {
   useEffect(() => {
     try {
       setEmbedOpened(localStorage.getItem(EMBED_KEY) === "1");
+      setBrandSkipped(localStorage.getItem(SKIPPED_KEY) === "brand");
       setDismissed(
         localStorage.getItem("awa-sv-checklist-dismissed") === "1" ||
           localStorage.getItem(CHECKLIST_DONE_KEY) === "1",
@@ -368,7 +372,7 @@ function Checklist({ data, theme }: { data: Data; theme: ThemeStatus | null }) {
   const allDone = data.reelCount > 0 &&
     data.taggedCount > 0 &&
     data.widgets.some((w) => w.published) &&
-    data.hasBrand &&
+    (data.hasBrand || brandSkipped) &&
     (theme ? theme.embedOn || theme.placedBlocks.size > 0 : embedOpened);
   useEffect(() => {
     if (!ready || !allDone) return;
@@ -411,8 +415,23 @@ function Checklist({ data, theme }: { data: Data; theme: ThemeStatus | null }) {
         setEmbedOpened(true);
       },
     },
-    { done: data.hasBrand, title: "Match your brand", body: "Set your button and accent colors once and every widget uses them.", action: "Open brand kit", go: () => navigate("/app/settings") },
-  ];
+    {
+      done: data.hasBrand || brandSkipped,
+      skipped: !data.hasBrand && brandSkipped,
+      title: "Match your brand",
+      body: "Optional. Set your button and accent colors once and every widget uses them, or keep the defaults.",
+      action: "Open brand kit",
+      go: () => navigate("/app/settings"),
+      skip: () => {
+        setBrandSkipped(true);
+        try {
+          localStorage.setItem(SKIPPED_KEY, "brand");
+        } catch {
+          // ignore
+        }
+      },
+    },
+  ] as { done: boolean; skipped?: boolean; title: string; body: string; action: string; go: () => void; skip?: () => void }[];
   const doneCount = steps.filter((s) => s.done).length;
   if (!ready || dismissed || doneCount === steps.length) return null;
   const next = steps.findIndex((s) => !s.done);
@@ -455,14 +474,21 @@ function Checklist({ data, theme }: { data: Data; theme: ThemeStatus | null }) {
             <span className={styles.stepText}>
               <span className={styles.stepTitle}>
                 {step.title}
-                {step.done && <span className={styles.srOnly}> (done)</span>}
+                {step.skipped ? <span className={styles.muted}> · Skipped</span> : step.done && <span className={styles.srOnly}> (done)</span>}
               </span>
               {i === next && <span className={styles.muted}>{step.body}</span>}
             </span>
             {i === next && (
-              <s-button variant="primary" onClick={step.go}>
-                {step.action}
-              </s-button>
+              <s-stack direction="inline" gap="small-200">
+                {step.skip && (
+                  <s-button variant="tertiary" onClick={step.skip}>
+                    Skip
+                  </s-button>
+                )}
+                <s-button variant="primary" onClick={step.go}>
+                  {step.action}
+                </s-button>
+              </s-stack>
             )}
           </li>
         ))}

@@ -18,6 +18,7 @@ import { Card, ColorInput, Segmented } from "../components/widget-editor/control
 import styles from "../components/widget-editor/editor.module.css";
 import brandStyles from "../components/widget-editor/brand.module.css";
 import settingsStyles from "../components/settings.module.css";
+import { PreviewDrawer, usePreviewDrawer, usePreviewShortcuts } from "../components/widget-editor/PreviewDrawer";
 
 const PRESET_KEYS = ["accentColor", "buttonColor", "buttonTextColor", "salePriceColor"] as const;
 const PRESETS: { name: string; colors: Pick<BrandConfig, (typeof PRESET_KEYS)[number]> }[] = [
@@ -85,9 +86,21 @@ export default function Settings() {
   const set = (patch: Partial<BrandConfig>) => setBrand((prev) => ({ ...prev, ...patch }));
   const save = () => fetcher.submit(JSON.stringify(brand), { method: "post", encType: "application/json" });
   useEditorGuards({ dirty, onSave: save });
+  const drawer = usePreviewDrawer("awa:settings:preview");
+  usePreviewShortcuts(drawer.open, drawer.setOpen);
 
   return (
     <s-page heading="Settings" inlineSize="large">
+      <s-button
+        slot="secondary-actions"
+        icon={drawer.open ? "hide" : "view"}
+        aria-keyshortcuts="P"
+        aria-expanded={drawer.open}
+        aria-controls="widget-preview-pane"
+        onClick={() => drawer.setOpen(!drawer.open)}
+      >
+        {drawer.open ? "Hide preview" : "Show preview"}
+      </s-button>
       <SaveBar id="brand-save-bar" open={dirty} discardConfirmation>
         <button
           variant="primary"
@@ -102,131 +115,133 @@ export default function Settings() {
         </button>
       </SaveBar>
 
-      <div className={styles.shell}>
-        <div className={styles.settingsColumn}>
-          <section className={settingsStyles.plan} aria-label="Your plan">
-            <div className={settingsStyles.planTop}>
-              <div>
-                <p className={settingsStyles.eyebrow}>Current plan</p>
-                <h2 className={settingsStyles.planName}>{plan.name}</h2>
-                <p className={settingsStyles.planMeta}>${plan.price} per month</p>
+      <div className={`${styles.shell} ${styles.shellDrawer}`} data-preview={drawer.open ? drawer.size : undefined}>
+        <div className={styles.settingsColumn} data-morph-root>
+          <div className={styles.tabPanel} data-morph-container>
+            <section className={settingsStyles.plan} aria-label="Your plan" data-span-all>
+              <div className={settingsStyles.planTop}>
+                <div>
+                  <p className={settingsStyles.eyebrow}>Current plan</p>
+                  <h2 className={settingsStyles.planName}>{plan.name}</h2>
+                  <p className={settingsStyles.planMeta}>${plan.price} per month</p>
+                </div>
+                <s-button onClick={() => navigate("/app/pricing")}>{plan.price === 0 ? "Upgrade" : "Change plan"}</s-button>
               </div>
-              <s-button onClick={() => navigate("/app/pricing")}>{plan.price === 0 ? "Upgrade" : "Change plan"}</s-button>
-            </div>
-            <div className={settingsStyles.usage}>
-              <div className={settingsStyles.meterHead}>
-                <span>Views this month</span>
-                <span>
-                  {views.toLocaleString()} of {viewCap.toLocaleString()}
-                </span>
-              </div>
-              <div
-                className={settingsStyles.track}
-                role="progressbar"
-                aria-label="Views this month"
-                aria-valuemin={0}
-                aria-valuemax={viewCap}
-                aria-valuenow={views}
-              >
+              <div className={settingsStyles.usage}>
+                <div className={settingsStyles.meterHead}>
+                  <span>Views this month</span>
+                  <span>
+                    {views.toLocaleString()} of {viewCap.toLocaleString()}
+                  </span>
+                </div>
                 <div
-                  className={settingsStyles.fill}
-                  data-level={viewLevel}
-                  style={{ width: `${Math.min(100, (views / Math.max(viewCap, 1)) * 100)}%` }}
+                  className={settingsStyles.track}
+                  role="progressbar"
+                  aria-label="Views this month"
+                  aria-valuemin={0}
+                  aria-valuemax={viewCap}
+                  aria-valuenow={views}
+                >
+                  <div
+                    className={settingsStyles.fill}
+                    data-level={viewLevel}
+                    style={{ width: `${Math.min(100, (views / Math.max(viewCap, 1)) * 100)}%` }}
+                  />
+                </div>
+                <p className={settingsStyles.meterNote}>Your view count resets on the 1st of each month.</p>
+              </div>
+            </section>
+
+            <Card
+              title="Brand kit"
+              action={
+                <button
+                  type="button"
+                  className={styles.noticeLink}
+                  disabled={JSON.stringify(brand) === JSON.stringify(BRAND_DEFAULTS)}
+                  onClick={() => set({ ...BRAND_DEFAULTS })}
+                >
+                  Reset to defaults
+                </button>
+              }
+              description="Every widget uses these unless you give it its own colors in the widget editor."
+            >
+              <div className={settingsStyles.presets} role="group" aria-label="Color presets">
+                {PRESETS.map((preset) => {
+                  const active = PRESET_KEYS.every((k) => brand[k] === preset.colors[k]);
+                  return (
+                    <button
+                      key={preset.name}
+                      type="button"
+                      className={settingsStyles.preset}
+                      data-active={active || undefined}
+                      aria-pressed={active}
+                      onClick={() => set(preset.colors)}
+                    >
+                      <span className={settingsStyles.swatches} aria-hidden="true">
+                        <span style={{ background: preset.colors.buttonColor }} />
+                        <span style={{ background: preset.colors.accentColor }} />
+                        <span style={{ background: preset.colors.salePriceColor }} />
+                      </span>
+                      <span>{preset.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <div className={settingsStyles.colorGrid}>
+                <ColorInput label="Accent" value={brand.accentColor} onChange={(accentColor) => set({ accentColor })} />
+                <ColorInput label="Button" value={brand.buttonColor} onChange={(buttonColor) => set({ buttonColor })} />
+                <ColorInput
+                  label="Button text color"
+                  value={brand.buttonTextColor}
+                  onChange={(buttonTextColor) => set({ buttonTextColor })}
+                />
+                <ColorInput
+                  label="Sale price"
+                  value={brand.salePriceColor}
+                  onChange={(salePriceColor) => set({ salePriceColor })}
                 />
               </div>
-              <p className={settingsStyles.meterNote}>Your view count resets on the 1st of each month.</p>
-            </div>
-          </section>
+            </Card>
 
-          <Card
-            title="Brand kit"
-            action={
-              <button
-                type="button"
-                className={styles.noticeLink}
-                disabled={JSON.stringify(brand) === JSON.stringify(BRAND_DEFAULTS)}
-                onClick={() => set({ ...BRAND_DEFAULTS })}
-              >
-                Reset to defaults
-              </button>
-            }
-            description="Every widget uses these unless you give it its own colors in the widget editor."
-          >
-            <div className={settingsStyles.presets} role="group" aria-label="Color presets">
-              {PRESETS.map((preset) => {
-                const active = PRESET_KEYS.every((k) => brand[k] === preset.colors[k]);
-                return (
-                  <button
-                    key={preset.name}
-                    type="button"
-                    className={settingsStyles.preset}
-                    data-active={active || undefined}
-                    aria-pressed={active}
-                    onClick={() => set(preset.colors)}
-                  >
-                    <span className={settingsStyles.swatches} aria-hidden="true">
-                      <span style={{ background: preset.colors.buttonColor }} />
-                      <span style={{ background: preset.colors.accentColor }} />
-                      <span style={{ background: preset.colors.salePriceColor }} />
-                    </span>
-                    <span>{preset.name}</span>
-                  </button>
-                );
-              })}
-            </div>
-            <div className={settingsStyles.colorGrid}>
-              <ColorInput label="Accent" value={brand.accentColor} onChange={(accentColor) => set({ accentColor })} />
-              <ColorInput label="Button" value={brand.buttonColor} onChange={(buttonColor) => set({ buttonColor })} />
-              <ColorInput
-                label="Button text color"
-                value={brand.buttonTextColor}
-                onChange={(buttonTextColor) => set({ buttonTextColor })}
+            <Card title="Video viewer" description="How the full-screen player looks on your store.">
+              <Segmented
+                label="Viewer background"
+                value={brand.viewerTheme}
+                onChange={(viewerTheme) => set({ viewerTheme })}
+                options={[
+                  { value: "dark", label: "Dark" },
+                  { value: "light", label: "Light" },
+                ]}
               />
-              <ColorInput
-                label="Sale price"
-                value={brand.salePriceColor}
-                onChange={(salePriceColor) => set({ salePriceColor })}
+              <Segmented
+                label="Font"
+                value={brand.fontFamily}
+                onChange={(fontFamily) => set({ fontFamily })}
+                options={[
+                  { value: "theme", label: "Your theme's" },
+                  { value: "system", label: "System" },
+                ]}
+                hint="“Your theme's” matches the rest of your store."
               />
-            </div>
-          </Card>
+            </Card>
 
-          <Card title="Video viewer" description="How the full-screen player looks on your store.">
-            <Segmented
-              label="Viewer background"
-              value={brand.viewerTheme}
-              onChange={(viewerTheme) => set({ viewerTheme })}
-              options={[
-                { value: "dark", label: "Dark" },
-                { value: "light", label: "Light" },
-              ]}
-            />
-            <Segmented
-              label="Font"
-              value={brand.fontFamily}
-              onChange={(fontFamily) => set({ fontFamily })}
-              options={[
-                { value: "theme", label: "Your theme's" },
-                { value: "system", label: "System" },
-              ]}
-              hint="“Your theme's” matches the rest of your store."
-            />
-          </Card>
-
-          <Card title="Storefront setup" description="The app embed powers the floating player.">
-            <div className={settingsStyles.setupRow}>
-              <span className={settingsStyles.status} data-state={theme === null ? "unknown" : theme.embedOn ? "on" : "off"}>
-                {theme === null ? "Checking your theme…" : theme.embedOn ? "App embed is on" : "App embed is off"}
-              </span>
-              <s-link href={themeEditorUrl(apiKey)} target="_top">
-                {theme?.embedOn ? "Open theme editor" : "Turn on app embed"}
-              </s-link>
-            </div>
-          </Card>
+            <Card title="Storefront setup" description="The app embed powers the floating player.">
+              <div className={settingsStyles.setupRow}>
+                <span className={settingsStyles.status} data-state={theme === null ? "unknown" : theme.embedOn ? "on" : "off"}>
+                  {theme === null ? "Checking your theme…" : theme.embedOn ? "App embed is on" : "App embed is off"}
+                </span>
+                <s-link href={themeEditorUrl(apiKey)} target="_top">
+                  {theme?.embedOn ? "Open theme editor" : "Turn on app embed"}
+                </s-link>
+              </div>
+            </Card>
+          </div>
         </div>
 
-        <div className={styles.previewColumn}>
+        <PreviewDrawer open={drawer.open} size={drawer.size} onOpenChange={drawer.setOpen} onSizeChange={drawer.setSize}>
           <BrandSample brand={brand} />
-        </div>
+        </PreviewDrawer>
       </div>
     </s-page>
   );
