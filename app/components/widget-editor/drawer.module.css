@@ -1,0 +1,228 @@
+/* Preview drawer: a slide-over for the live preview, plus the floating
+   launcher that opens it. Docks beside the settings on wide screens (the
+   editor pads itself by --drawer-w so nothing is covered) and floats over
+   them on narrow ones. */
+
+:root {
+  --drawer-side: clamp(400px, 44vw, 640px);
+  --drawer-wide: clamp(560px, 68vw, 1040px);
+  --drawer-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ---------- launcher ---------- */
+
+.launcher {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: #303030;
+  color: #fff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+  cursor: pointer;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18), 0 1px 0 rgb(255 255 255 / 0.12) inset;
+  transition: transform 180ms var(--drawer-ease), background 150ms ease, opacity 180ms ease;
+}
+
+.launcher:hover {
+  background: #1a1a1a;
+  transform: translateY(-1px);
+}
+
+.launcher:focus-visible {
+  outline: 2px solid #005bd3;
+  outline-offset: 2px;
+}
+
+/* While open on a docked layout, the panel header has its own close
+   button: tuck the launcher out of the preview's way. */
+.launcher[data-open] {
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(8px);
+}
+
+.kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: rgb(255 255 255 / 0.14);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #4ade80;
+  box-shadow: 0 0 0 3px rgb(74 222 128 / 0.25);
+}
+
+/* ---------- panel ---------- */
+
+.scrim {
+  display: none;
+}
+
+.panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 50;
+  width: var(--drawer-side);
+  max-width: 100vw;
+  display: flex;
+  flex-direction: column;
+  background: #f7f7f7;
+  border-left: 1px solid #e3e3e3;
+  box-shadow: -16px 0 40px rgb(0 0 0 / 0.08);
+  transform: translateX(calc(100% + 24px));
+  visibility: hidden;
+  transition: transform 320ms var(--drawer-ease), width 320ms var(--drawer-ease), visibility 0s linear 320ms;
+  outline: none;
+}
+
+.panel[data-size="wide"] {
+  width: var(--drawer-wide);
+}
+
+.panel[data-open] {
+  transform: none;
+  visibility: visible;
+  transition: transform 320ms var(--drawer-ease), width 320ms var(--drawer-ease), visibility 0s;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 12px 12px 16px;
+  background: #fff;
+  border-bottom: 1px solid #e3e3e3;
+}
+
+.titleWrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.liveDot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #29845a;
+  box-shadow: 0 0 0 3px rgb(41 132 90 / 0.18);
+  flex-shrink: 0;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 650;
+  color: #303030;
+}
+
+.subtle {
+  font-size: 12px;
+  color: #616161;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.actions {
+  display: flex;
+  gap: 4px;
+}
+
+.iconBtn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #4a4a4a;
+  cursor: pointer;
+}
+
+.iconBtn:hover {
+  background: #f1f1f1;
+  color: #303030;
+}
+
+.iconBtn:focus-visible {
+  outline: 2px solid #005bd3;
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 16px;
+  overscroll-behavior: contain;
+}
+
+/* ---------- narrow: overlay instead of dock ---------- */
+
+@media (max-width: 1100px) {
+  .scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    background: rgb(0 0 0 / 0.32);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 240ms ease;
+  }
+
+  .scrim[data-open] {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  .panel,
+  .panel[data-size="wide"] {
+    width: min(640px, 100vw);
+  }
+}
+
+@media (max-width: 560px) {
+  .launcher {
+    right: 12px;
+    bottom: 12px;
+  }
+
+  .kbd,
+  .subtle {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .launcher,
+  .panel,
+  .panel[data-open],
+  .scrim {
+    transition: none;
+  }
+}

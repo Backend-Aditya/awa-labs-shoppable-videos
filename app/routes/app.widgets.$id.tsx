@@ -51,6 +51,7 @@ import { useEditorGuards } from "../components/useEditorGuards";
 import { useThemeStatus } from "../components/useThemeStatus";
 import { blockHandleFor, themeEditorUrl } from "../components/themeEditor";
 import { WidgetPreview, formatDuration } from "../components/widget-editor/WidgetPreview";
+import { PreviewDrawer, usePreviewDrawer } from "../components/widget-editor/PreviewDrawer";
 import {
   ICON_FILMSTRIP,
   ICON_GRID,
@@ -318,7 +319,19 @@ export default function WidgetEditor() {
   // Shopping tab shows the video viewer it configures.
   const [previewDevice, setPreviewDevice] = useState<Device>("desktop");
   const [previewMode, setPreviewMode] = useState<Mode>("page");
+  const drawer = usePreviewDrawer();
+  // Settings changed while the preview was hidden: the launcher shows a dot.
+  const [previewPending, setPreviewPending] = useState(false);
   const [highlight, setHighlight] = useState<PreviewHighlight | null>(null);
+  const seenState = useRef(state);
+  useEffect(() => {
+    if (drawer.open) {
+      seenState.current = state;
+      setPreviewPending(false);
+    } else if (seenState.current !== state) {
+      setPreviewPending(true);
+    }
+  }, [state, drawer.open]);
   const openTab = (next: TabId) => {
     setTab(next);
     setHighlight(null);
@@ -426,7 +439,7 @@ export default function WidgetEditor() {
         </button>
       </SaveBar>
 
-      <div className={styles.shell}>
+      <div className={`${styles.shell} ${styles.shellDrawer}`} data-preview={drawer.open ? drawer.size : undefined}>
         <div className={styles.settingsColumn}>
           <div className={styles.statusBar}>
             <span className={styles.statusDot} data-live={state.published || undefined} />
@@ -511,10 +524,17 @@ export default function WidgetEditor() {
             )}
           </div>
         </div>
+      </div>
 
-        <div className={styles.previewColumn}>
-          <WidgetPreview
-            kind={widget.type as WidgetKind}
+      <PreviewDrawer
+        open={drawer.open}
+        size={drawer.size}
+        onOpenChange={drawer.setOpen}
+        onSizeChange={drawer.setSize}
+        pending={previewPending}
+      >
+        <WidgetPreview
+          kind={widget.type as WidgetKind}
             style={state.style}
             reels={previewReels}
             brand={brand}
@@ -528,8 +548,7 @@ export default function WidgetEditor() {
               ...(meta.reelSelection === "list" ? { reelIds: state.reelIds } : { featuredReelId: previewFeaturedReelId }),
             }}
           />
-        </div>
-      </div>
+      </PreviewDrawer>
 
       <s-modal id="delete-widget-modal" heading="Delete this widget?">
         <s-paragraph>
