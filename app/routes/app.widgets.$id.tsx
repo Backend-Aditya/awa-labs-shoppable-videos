@@ -19,6 +19,7 @@ import {
   sanitizeStyle,
 } from "../models/widget-kinds";
 import type {
+  ProductReelOverride,
   StyleFieldKey,
   TargetRule,
   WidgetConfig,
@@ -207,6 +208,7 @@ export const action = async ({ request, params }: ActionFunctionArgs): Promise<A
     const validReelIds = new Set((await listReels(admin)).map((r) => r.id));
     let reelIds: string[] | undefined;
     let featuredReelId: string | undefined;
+    let productReels: ProductReelOverride[] | undefined;
     if (meta.reelSelection === "list") {
       reelIds = Array.isArray(body.reelIds)
         ? [...new Set(body.reelIds.map(String))].filter((id) => validReelIds.has(id))
@@ -214,6 +216,35 @@ export const action = async ({ request, params }: ActionFunctionArgs): Promise<A
     } else {
       const candidate = String(body.featuredReelId ?? "");
       featuredReelId = validReelIds.has(candidate) ? candidate : "";
+      if (widget!.type === "REEL_POPS") {
+        const seenProducts = new Set<string>();
+        const seenHandles = new Set<string>();
+        const rawOverrides = Array.isArray(body.productReels) ? body.productReels : [];
+        productReels = [];
+        for (const entry of rawOverrides) {
+          if (typeof entry !== "object" || entry === null) continue;
+          const item = entry as Record<string, unknown>;
+          const productId = String(item.productId ?? "");
+          const handle = String(item.handle ?? "");
+          const title = String(item.title ?? handle).trim().slice(0, 255);
+          const reelId = String(item.reelId ?? "");
+          if (
+            !/^gid:\/\/shopify\/Product\/\d+$/.test(productId) ||
+            !/^[a-z0-9][a-z0-9-]{0,254}$/i.test(handle) ||
+            !validReelIds.has(reelId) ||
+            seenProducts.has(productId) ||
+            seenHandles.has(handle)
+          ) {
+            continue;
+          }
+          seenProducts.add(productId);
+          seenHandles.add(handle);
+          const rawImage = String(item.imageUrl ?? "");
+          const imageUrl = /^https:\/\/cdn\.shopify\.com\/[^\s"'<>]{1,1000}$/.test(rawImage) ? rawImage : undefined;
+          productReels.push({ productId, handle, title: title || handle, reelId, ...(imageUrl ? { imageUrl } : {}) });
+          if (productReels.length >= 250) break;
+        }
+      }
     }
 
     await saveWidgetSettings(admin, shop.id, widget!.id, {
@@ -224,6 +255,7 @@ export const action = async ({ request, params }: ActionFunctionArgs): Promise<A
       pageTypes,
       reelIds,
       featuredReelId,
+      productReels,
       style: sanitizeStyle(widget!.type, body.style),
     });
     return { ok: true, error: null };
@@ -240,6 +272,7 @@ interface EditorState {
   pageTypes: string[];
   reelIds: string[];
   featuredReelId: string;
+  productReels: ProductReelOverride[];
   style: WidgetStyleConfig;
 }
 
@@ -256,6 +289,7 @@ function stateFromWidget(widget: LoaderData["widget"]): EditorState {
     pageTypes: config.pageTypes ?? [],
     reelIds: config.reelIds ?? [],
     featuredReelId: config.featuredReelId ?? "",
+    productReels: config.productReels ?? [],
     style: resolveStyle(widget.type, config.style),
   };
 }
@@ -356,6 +390,12 @@ export default function WidgetEditor() {
   };
 
   const previewReels = buildPreviewReels(meta, state, reels, products);
+  const hasContent =
+    meta.reelSelection === "list"
+      ? state.reelIds.length > 0
+      : Boolean(state.featuredReelId || (meta.kind === "REEL_POPS" && state.productReels.length > 0));
+  const previewFeaturedReelId =
+    state.featuredReelId || (meta.kind === "REEL_POPS" ? state.productReels[0]?.reelId : undefined) || undefined;
 
   return (
     <s-page heading={state.name || widget.name} inlineSize="large">
@@ -392,7 +432,7 @@ export default function WidgetEditor() {
             <span className={styles.statusDot} data-live={state.published || undefined} />
             <div className={styles.statusText}>
               <p className={styles.statusTitle}>{state.published
-                  ? (meta.reelSelection === "list" ? state.reelIds.length === 0 : !state.featuredReelId)
+                  ? !hasContent
                     ? "Live, but it has no videos yet"
                     : "Live on your store"
                   : "Draft"}
@@ -485,7 +525,7 @@ export default function WidgetEditor() {
             highlight={highlight}
             live={{
               widgetId: widget.id,
-              ...(meta.reelSelection === "list" ? { reelIds: state.reelIds } : { featuredReelId: state.featuredReelId || undefined }),
+              ...(meta.reelSelection === "list" ? { reelIds: state.reelIds } : { featuredReelId: previewFeaturedReelId }),
             }}
           />
         </div>
@@ -522,7 +562,8 @@ function buildPreviewReels(
   reels: EditorReel[],
   products: LoaderData["products"],
 ): PreviewReel[] {
-  const ids = meta.reelSelection === "list" ? state.reelIds : state.featuredReelId ? [state.featuredReelId] : [];
+  const fallbackId = meta.kind === "REEL_POPS" ? state.productReels[0]?.reelId : undefined;
+  const ids = meta.reelSelection === "list" ? state.reelIds : state.featuredReelId ? [state.featuredReelId] : fallbackId ? [fallbackId] : [];
   const productById = new Map(products.map((p) => [p.id, p]));
   return ids
     .map((id) => reels.find((r) => r.id === id))
@@ -565,11 +606,11 @@ function reelStatusText(reel: EditorReel) {
   return formatDuration(reel.config.durationSeconds) || "Ready";
 }
 
-function ReelThumb({ reel }: { reel: EditorReel }) {
+function ReelThumb({ reel }: { reel?: EditorReel }) {
   return (
     <span
       className={styles.reelThumb}
-      style={reel.config.posterUrl ? { backgroundImage: `url("${reel.config.posterUrl}")` } : undefined}
+      style={reel?.config.posterUrl ? { backgroundImage: `url("${reel.config.posterUrl}")` } : undefined}
     />
   );
 }
@@ -638,7 +679,21 @@ function ContentTab({
       {meta.reelSelection === "list" ? (
         <ReelListPicker reels={reels} selected={state.reelIds} onChange={(reelIds) => update({ reelIds })} />
       ) : (
-        <Card title="Video" description="The one video this widget plays.">
+        <Card
+          title={meta.kind === "REEL_POPS" ? "Default video" : "Video"}
+          description={
+            meta.kind === "REEL_POPS"
+              ? "Played across your store and on any product without its own video below. Leave empty to show only on matched products."
+              : "The one video this widget plays."
+          }
+          action={
+            meta.kind === "REEL_POPS" && state.featuredReelId ? (
+              <button type="button" className={styles.noticeLink} onClick={() => update({ featuredReelId: "" })}>
+                Clear
+              </button>
+            ) : undefined
+          }
+        >
           {reels.length === 0 ? (
             <EmptyReels />
           ) : (
@@ -648,7 +703,7 @@ function ContentTab({
               <div /* eslint-disable-line jsx-a11y/interactive-supports-focus -- roving tabindex: the chosen child is the tab stop */
                 className={styles.reelList}
                 role="radiogroup"
-                aria-label="Video"
+                aria-label={meta.kind === "REEL_POPS" ? "Default video" : "Video"}
                 onKeyDown={(e) => {
                   const ids = filterReels(reels, query).map((r) => r.id);
                   handleRovingKeys(e, ids, state.featuredReelId || ids[0], (featuredReelId) => update({ featuredReelId }));
@@ -680,6 +735,15 @@ function ContentTab({
             </>
           )}
         </Card>
+      )}
+
+      {meta.kind === "REEL_POPS" && (
+        <ProductReelOverridesCard
+          reels={reels}
+          overrides={state.productReels}
+          defaultReelId={state.featuredReelId}
+          onChange={(productReels) => update({ productReels })}
+        />
       )}
 
       {showText && (
@@ -866,6 +930,175 @@ function ReelListPicker({
           ) : (
             <p className={styles.hint}>Every video in your library is in this widget.</p>
           )}
+        </>
+      )}
+    </Card>
+  );
+}
+
+function ProductReelOverridesCard({
+  reels,
+  overrides,
+  defaultReelId,
+  onChange,
+}: {
+  reels: EditorReel[];
+  overrides: ProductReelOverride[];
+  defaultReelId: string;
+  onChange: (next: ProductReelOverride[]) => void;
+}) {
+  const shopify = useAppBridge();
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const byId = useMemo(() => new Map(reels.map((r) => [r.id, r])), [reels]);
+  const assignedReels = [...new Set(overrides.map((o) => byId.get(o.reelId)).filter((r): r is EditorReel => Boolean(r)))];
+  const fallbackReelId = defaultReelId || reels.find(isLive)?.id || reels[0]?.id || "";
+  const visibleReels = filterReels(reels, query);
+
+  const pickProducts = async () => {
+    const selected = await shopify.resourcePicker({
+      type: "product",
+      multiple: true,
+      selectionIds: overrides.map((o) => ({ id: o.productId })),
+    });
+    if (!selected) return;
+    const existingByProductId = new Map(overrides.map((o) => [o.productId, o]));
+    const next: ProductReelOverride[] = [];
+    for (const item of selected) {
+      const product = item as { id: string; handle?: string; title?: string; images?: { originalSrc?: string }[] };
+      if (!product.handle) continue;
+      const existing = existingByProductId.get(product.id);
+      const imageUrl = product.images?.[0]?.originalSrc ?? existing?.imageUrl;
+      next.push({
+        productId: product.id,
+        handle: product.handle,
+        title: product.title ?? product.handle,
+        reelId: existing?.reelId && byId.has(existing.reelId) ? existing.reelId : fallbackReelId,
+        ...(imageUrl ? { imageUrl } : {}),
+      });
+    }
+    onChange(next);
+  };
+
+  const ALL = "__all__";
+  const assign = (productId: string, reelId: string) => {
+    onChange(overrides.map((o) => (productId === ALL || o.productId === productId ? { ...o, reelId } : o)));
+    setOpenId(null);
+    setQuery("");
+  };
+  const toggle = (id: string) => {
+    setOpenId(openId === id ? null : id);
+    setQuery("");
+  };
+
+  const renderPicker = (productId: string, label: string, currentId?: string) => (
+    <div className={styles.overridePicker}>
+      {reels.length > 8 && <ReelSearch value={query} onChange={setQuery} />}
+      <div className={styles.reelList} role="radiogroup" aria-label={label}>
+        {visibleReels.map((reel) => (
+          <button
+            key={reel.id}
+            type="button"
+            role="radio"
+            aria-checked={currentId === reel.id}
+            className={styles.reelRow}
+            onClick={() => assign(productId, reel.id)}
+          >
+            <ReelThumb reel={reel} />
+            <span className={styles.reelMeta}>
+              <span className={styles.reelTitle}>{reel.title}</span>
+              <span className={styles.reelSub} data-warn={!isLive(reel) || undefined}>
+                {reelStatusText(reel)}
+              </span>
+            </span>
+            <span className={styles.reelCheck}>{currentId === reel.id && <CheckIcon />}</span>
+          </button>
+        ))}
+        {visibleReels.length === 0 && <p className={styles.hint}>No videos match.</p>}
+      </div>
+    </div>
+  );
+  const allSame = overrides.length > 0 && overrides.every((o) => o.reelId === overrides[0].reelId);
+
+  return (
+    <Card
+      title="Video per product"
+      description="Pick products and give each its own video. That video plays on the product's page; every other page keeps the default video."
+      action={
+        overrides.length > 0 ? (
+          <button type="button" className={styles.noticeLink} onClick={() => onChange([])}>
+            Clear all
+          </button>
+        ) : undefined
+      }
+    >
+      {reels.length === 0 ? (
+        <p className={styles.hint}>Upload videos first before assigning them to products.</p>
+      ) : (
+        <>
+          <NotLiveNotice reels={assignedReels} />
+          {overrides.length === 0 && (
+            <p className={styles.hint}>No product has its own video yet. Add products to start.</p>
+          )}
+          {overrides.length > 1 && (
+            <div className={styles.overrideItem} data-open={openId === ALL || undefined}>
+              <div className={styles.overrideHead}>
+                <div className={styles.overrideBody}>
+                  <span className={styles.overrideProduct}>Same video for all {overrides.length} products</span>
+                  <span className={styles.reelSub}>Sets every product below at once. Change any one after.</span>
+                </div>
+                <button type="button" className={styles.noticeLink} aria-expanded={openId === ALL} onClick={() => toggle(ALL)}>
+                  {openId === ALL ? "Done" : "Choose"}
+                </button>
+              </div>
+              {openId === ALL && renderPicker(ALL, "Video for all products", allSame ? overrides[0].reelId : undefined)}
+            </div>
+          )}
+          {overrides.length > 0 && (
+            <ul className={styles.overrideList}>
+              {overrides.map((item) => {
+                const chosen = byId.get(item.reelId);
+                const open = openId === item.productId;
+                return (
+                  <li key={item.productId} className={styles.overrideItem} data-open={open || undefined}>
+                    <div className={styles.overrideHead}>
+                      <span className={styles.overrideImage} aria-hidden="true">
+                        {item.imageUrl && <img src={`${item.imageUrl}${item.imageUrl.includes("?") ? "&" : "?"}width=80`} alt="" loading="lazy" />}
+                      </span>
+                      <ReelThumb reel={chosen} />
+                      <div className={styles.overrideBody}>
+                        <span className={styles.overrideProduct}>{item.title}</span>
+                        <span className={styles.reelSub} data-warn={!chosen || (chosen && !isLive(chosen)) || undefined}>
+                          {chosen ? `${chosen.title}${isLive(chosen) ? "" : ` · ${reelStatusText(chosen)}`}` : "Choose a video"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        className={styles.noticeLink}
+                        aria-expanded={open}
+                        aria-label={`${open ? "Close" : "Change"} video for ${item.title}`}
+                        onClick={() => toggle(item.productId)}
+                      >
+                        {open ? "Done" : "Change"}
+                      </button>
+                      <button
+                        type="button"
+                        className={styles.iconButton}
+                        aria-label={`Remove ${item.title}`}
+                        onClick={() => onChange(overrides.filter((o) => o.productId !== item.productId))}
+                      >
+                        <CloseIcon />
+                      </button>
+                    </div>
+                    {open && renderPicker(item.productId, `Video for ${item.title}`, item.reelId)}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          <div>
+            <s-button onClick={pickProducts}>{overrides.length > 0 ? "Change products" : "Add products"}</s-button>
+          </div>
         </>
       )}
     </Card>

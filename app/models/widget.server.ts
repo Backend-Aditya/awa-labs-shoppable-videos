@@ -4,8 +4,8 @@ import type { AdminGraphqlClient } from "./reel.server";
 import { assertNoGraphqlErrors, throwOnUserErrors } from "./reel.server";
 import { log } from "../lib/logger.server";
 
-import type { WidgetConfig, WidgetKind, WidgetStyleConfig } from "./widget-kinds";
-export type { WidgetConfig, WidgetKind, WidgetStyleConfig } from "./widget-kinds";
+import type { ProductReelOverride, WidgetConfig, WidgetKind, WidgetStyleConfig } from "./widget-kinds";
+export type { ProductReelOverride, WidgetConfig, WidgetKind, WidgetStyleConfig } from "./widget-kinds";
 
 export async function createWidget(
   shopId: string,
@@ -162,12 +162,14 @@ interface WidgetMetafieldValue {
   style: WidgetStyleConfig;
   deviceVisibility: WidgetConfig["deviceVisibility"];
   pageTypes: string[];
+  productReels?: Record<string, string>;
 }
 
 interface WidgetKindSyncConfig {
   metafieldKey: string;
   featuredReelMetafieldKey?: string;
   reelListMetafieldKey?: string;
+  productReelsMetafieldKey?: string;
 }
 
 const WIDGET_KIND_SYNC_CONFIG: Partial<Record<WidgetKind, WidgetKindSyncConfig>> = {
@@ -190,6 +192,7 @@ const WIDGET_KIND_SYNC_CONFIG: Partial<Record<WidgetKind, WidgetKindSyncConfig>>
   REEL_POPS: {
     metafieldKey: "reel_pops_widget",
     featuredReelMetafieldKey: "reel_pops_featured_reel",
+    productReelsMetafieldKey: "reel_pops_product_reels",
   },
   ADD_TO_CART_VIDEO: {
     metafieldKey: "add_to_cart_video_widget",
@@ -247,6 +250,12 @@ export async function syncShopWidgetState(
   }
 
   const liveConfig = live ? (live.config as unknown as WidgetConfig) : null;
+  const productReelsEntries = (liveConfig?.productReels ?? []).filter((entry) => entry.handle && entry.reelId);
+  const productReelIds = [...new Set(productReelsEntries.map((entry) => entry.reelId))].slice(0, 250);
+  // Keyed by numeric product id, not handle: a renamed product keeps its video.
+  const productReelsMap = Object.fromEntries(
+    productReelsEntries.map((entry) => [entry.productId.split("/").pop(), entry.reelId]),
+  );
   const value: WidgetMetafieldValue = liveConfig
     ? {
         published: true,
@@ -254,6 +263,9 @@ export async function syncShopWidgetState(
         style: liveConfig.style ?? {},
         deviceVisibility: liveConfig.deviceVisibility ?? "all",
         pageTypes: liveConfig.pageTypes ?? [],
+        ...(syncConfig.productReelsMetafieldKey && productReelsEntries.length > 0
+          ? { productReels: productReelsMap }
+          : {}),
       }
     : {
         published: false,
@@ -276,10 +288,16 @@ export async function syncShopWidgetState(
     },
   ];
 
-  // No featured reel (none picked, or the live widget changed): remove the
-  // old reference, or the storefront keeps playing the previous video,
-  // possibly one that has since been deleted.
+  // No featured reel or product overrides (none picked, or the live widget
+  // changed): remove the old references so the storefront stops playing them.
+  const toDelete: { ownerId: string; namespace: string; key: string }[] = [];
   if (syncConfig.featuredReelMetafieldKey && !liveConfig?.featuredReelId) {
+    toDelete.push({ ownerId: shopGid, namespace: "$app", key: syncConfig.featuredReelMetafieldKey });
+  }
+  if (syncConfig.productReelsMetafieldKey && productReelIds.length === 0) {
+    toDelete.push({ ownerId: shopGid, namespace: "$app", key: syncConfig.productReelsMetafieldKey });
+  }
+  if (toDelete.length > 0) {
     const deleteResponse = await admin.graphql(
       `#graphql
       mutation ClearFeaturedReel($metafields: [MetafieldIdentifierInput!]!) {
@@ -287,7 +305,7 @@ export async function syncShopWidgetState(
           userErrors { field message }
         }
       }`,
-      { variables: { metafields: [{ ownerId: shopGid, namespace: "$app", key: syncConfig.featuredReelMetafieldKey }] } },
+      { variables: { metafields: toDelete } },
     );
     const deleteJson = await deleteResponse.json();
     assertNoGraphqlErrors(deleteJson);
@@ -301,6 +319,16 @@ export async function syncShopWidgetState(
       key: syncConfig.featuredReelMetafieldKey,
       type: "metaobject_reference",
       value: liveConfig.featuredReelId,
+    });
+  }
+
+  if (syncConfig.productReelsMetafieldKey && productReelIds.length > 0) {
+    metafields.push({
+      ownerId: shopGid,
+      namespace: "$app",
+      key: syncConfig.productReelsMetafieldKey,
+      type: "list.metaobject_reference",
+      value: JSON.stringify(productReelIds),
     });
   }
 
@@ -486,6 +514,7 @@ export interface WidgetSettingsUpdate {
   pageTypes: string[];
   featuredReelId?: string;
   reelIds?: string[];
+  productReels?: ProductReelOverride[];
   style: WidgetStyleConfig;
 }
 
@@ -510,6 +539,9 @@ export async function saveWidgetSettings(
   };
   if (update.featuredReelId !== undefined) config.featuredReelId = update.featuredReelId || undefined;
   if (update.reelIds !== undefined) config.reelIds = update.reelIds;
+  if (update.productReels !== undefined) {
+    config.productReels = update.productReels.length > 0 ? update.productReels : undefined;
+  }
 
   const widget = await prisma.$transaction(async (tx) => {
     if (update.published && !current.published && isSingleLiveKind(current.type)) {
@@ -565,12 +597,17 @@ export async function removeReelFromWidgets(
     const config = widget.config as unknown as WidgetConfig;
     const inList = config.reelIds?.includes(reelId) ?? false;
     const isFeatured = config.featuredReelId === reelId;
-    if (!inList && !isFeatured) continue;
+    const inProductReels = config.productReels?.some((entry) => entry.reelId === reelId) ?? false;
+    if (!inList && !isFeatured && !inProductReels) continue;
 
+    const remainingProductReels = inProductReels
+      ? config.productReels!.filter((entry) => entry.reelId !== reelId)
+      : config.productReels;
     const next: WidgetConfig = {
       ...config,
       reelIds: inList ? config.reelIds!.filter((id) => id !== reelId) : config.reelIds,
       featuredReelId: isFeatured ? undefined : config.featuredReelId,
+      productReels: remainingProductReels?.length ? remainingProductReels : undefined,
     };
     await prisma.widget.update({
       where: { id: widget.id },

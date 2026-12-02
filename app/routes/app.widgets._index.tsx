@@ -81,12 +81,19 @@ function contentSummary(widget: Widget) {
     const n = config.reelIds?.length ?? 0;
     return n === 0 ? "No videos yet" : `${n} video${n === 1 ? "" : "s"}`;
   }
+  if (widget.type === "REEL_POPS" && config.productReels?.length) {
+    const n = config.productReels.length;
+    const perProduct = `${n} product video${n === 1 ? "" : "s"}`;
+    return config.featuredReelId ? `1 default · ${perProduct}` : perProduct;
+  }
   return config.featuredReelId ? "1 video" : "No video yet";
 }
 
 function isEmpty(widget: Widget) {
   const config = widget.config as unknown as WidgetConfig;
-  return getKindMeta(widget.type)?.reelSelection === "list" ? !config.reelIds?.length : !config.featuredReelId;
+  if (getKindMeta(widget.type)?.reelSelection === "list") return !config.reelIds?.length;
+  if (widget.type === "REEL_POPS") return !config.featuredReelId && !config.productReels?.length;
+  return !config.featuredReelId;
 }
 
 function CreateWidgetModal({ liveKinds }: { liveKinds: Set<string> }) {

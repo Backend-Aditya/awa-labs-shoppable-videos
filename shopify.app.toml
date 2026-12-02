@@ -274,9 +274,18 @@ description = "Published state and target rule for the REEL_POPS widget"
 [shop.metafields.app.reel_pops_featured_reel]
 type = "metaobject_reference<$app:reel>"
 name = "Reel pops featured reel"
-description = "The one reel the REEL_POPS floating bubble plays"
+description = "The default reel the REEL_POPS floating bubble plays"
 
   [shop.metafields.app.reel_pops_featured_reel.access]
+  admin = "merchant_read"
+  storefront = "public_read"
+
+[shop.metafields.app.reel_pops_product_reels]
+type = "list.metaobject_reference<$app:reel>"
+name = "Reel pops product videos"
+description = "Product-specific reels the REEL_POPS floating bubble can play"
+
+  [shop.metafields.app.reel_pops_product_reels.access]
   admin = "merchant_read"
   storefront = "public_read"
 

@@ -26,7 +26,27 @@ Enabled under Theme settings › App embeds, not placed with {% content_for %}.
 {%- liquid
   assign widget = shop.metafields[reel_namespace].reel_pops_widget.value
   assign widget_style = widget.style
-  assign reel = shop.metafields[reel_namespace].reel_pops_featured_reel.value
+  assign fallback_reel = shop.metafields[reel_namespace].reel_pops_featured_reel.value
+  assign reel = nil
+  assign has_product_reel = false
+
+  if product and widget.productReels
+    assign product_key = product.id | append: ''
+    assign matched_reel_id = widget.productReels[product_key]
+    if matched_reel_id != blank
+      for candidate in shop.metafields[reel_namespace].reel_pops_product_reels.value
+        if candidate.system.id == matched_reel_id and candidate.published.value and candidate.config.value.hlsManifestUrl != blank
+          assign reel = candidate
+          assign has_product_reel = true
+          break
+        endif
+      endfor
+    endif
+  endif
+
+  if reel == nil and fallback_reel and fallback_reel.published.value and fallback_reel.config.value.hlsManifestUrl != blank
+    assign reel = fallback_reel
+  endif
 
   assign show_widget = false
   if widget.published
@@ -49,6 +69,10 @@ Enabled under Theme settings › App embeds, not placed with {% content_for %}.
           endfor
         endif
     endcase
+    # A product given its own video always shows it, even outside the target rule.
+    if has_product_reel
+      assign show_widget = true
+    endif
   endif
   if widget.pageTypes.size > 0
     unless widget.pageTypes contains template.name

@@ -128,6 +128,14 @@ export type TargetRule =
   | { type: "handles"; handles: string[]; items?: TargetItem[] }
   | { type: "collections"; handles: string[]; items?: TargetItem[] };
 
+export interface ProductReelOverride {
+  productId: string;
+  handle: string;
+  title: string;
+  reelId: string;
+  imageUrl?: string;
+}
+
 export interface WidgetConfig {
   templateStyle: string;
   targetRule: TargetRule;
@@ -141,6 +149,9 @@ export interface WidgetConfig {
   pageTypes?: string[];
   featuredReelId?: string;
   reelIds?: string[];
+  // Per-product video overrides (used by REEL_POPS): maps specific product
+  // pages to their own video, falling back to `featuredReelId` elsewhere.
+  productReels?: ProductReelOverride[];
   style?: WidgetStyleConfig;
 }
 

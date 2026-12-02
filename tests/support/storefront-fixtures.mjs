@@ -79,19 +79,20 @@ export const BLOCK_METAFIELDS = {
   "insta-stories": { widget: "insta_stories_widget", reels: "insta_stories_widget_reels" },
   "single-video": { widget: "single_video_widget", reel: "single_video_featured_reel" },
   "add-to-cart-video": { widget: "add_to_cart_video_widget", reel: "add_to_cart_video_featured_reel" },
-  "shoppable-videos": { widget: "reel_pops_widget", reel: "reel_pops_featured_reel" },
+  "shoppable-videos": { widget: "reel_pops_widget", reel: "reel_pops_featured_reel", productReels: "reel_pops_product_reels" },
 };
 
 /**
  * Builds the full render context for one block.
  * @param {keyof typeof BLOCK_METAFIELDS} block
- * @param {{ widget?: object, reels?: object[], reel?: object, product?: object | null, template?: string, brand?: object, blockId?: string, settings?: object }} input
+ * @param {{ widget?: object, reels?: object[], reel?: object, productReels?: object[], product?: object | null, template?: string, brand?: object, blockId?: string, settings?: object }} input
  */
-export function blockContext(block, { widget = makeWidget(), reels = [], reel, product = null, template = "product", brand, blockId = "block-1", settings = {} }) {
+export function blockContext(block, { widget = makeWidget(), reels = [], reel, productReels, product = null, template = "product", brand, blockId = "block-1", settings = {} }) {
   const keys = BLOCK_METAFIELDS[block];
   const metafields = { [keys.widget]: widget };
   if ("reels" in keys) metafields[keys.reels] = reels;
-  if ("reel" in keys) metafields[keys.reel] = reel ?? reels[0];
+  if ("reel" in keys) metafields[keys.reel] = reel === undefined ? reels[0] : reel;
+  if ("productReels" in keys && productReels) metafields[keys.productReels] = productReels;
   if (brand) metafields.brand = brand;
   return {
     shop: makeShop(metafields),
