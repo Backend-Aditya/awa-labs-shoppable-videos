@@ -34,8 +34,11 @@ Enabled under Theme settings › App embeds, not placed with {% content_for %}.
     assign product_key = product.id | append: ''
     assign matched_reel_id = widget.productReels[product_key]
     if matched_reel_id != blank
+      # Storefront system.id is numeric; the stored id is a GID. Compare numbers.
+      assign matched_key = matched_reel_id | append: '' | remove: 'gid://shopify/Metaobject/'
       for candidate in shop.metafields[reel_namespace].reel_pops_product_reels.value
-        if candidate.system.id == matched_reel_id and candidate.published.value and candidate.config.value.hlsManifestUrl != blank
+        assign candidate_key = candidate.system.id | append: '' | remove: 'gid://shopify/Metaobject/'
+        if candidate_key == matched_key and candidate.published.value and candidate.config.value.hlsManifestUrl != blank
           assign reel = candidate
           assign has_product_reel = true
           break

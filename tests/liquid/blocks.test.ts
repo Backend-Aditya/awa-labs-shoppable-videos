@@ -583,6 +583,15 @@ describe("floating video: per-product videos", () => {
     expect(onSocks.$("[data-awa-sv-pop]")).toBeNull();
   });
 
+  it("matches when the storefront gives numeric metaobject ids", async () => {
+    const numericShirt = { ...shirtReel, system: { ...shirtReel.system, id: 11 } };
+    const onShirt = await renderDom(
+      "shoppable-videos",
+      blockContext("shoppable-videos", { widget, reel: defaultReel, productReels: [numericShirt, hatReel], product: shirt }),
+    );
+    expect(onShirt.$("[data-awa-sv-pop]")!.getAttribute("data-reel-id")).toBe("11");
+  });
+
   it("falls back to the default video if the matched product video is unpublished", async () => {
     const withDraft = { ...makeWidget(), productReels: { "2": draftHatReel.system.id } };
     const onHat = await renderDom(
