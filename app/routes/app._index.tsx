@@ -28,17 +28,18 @@ export const loader = async ({ request }: LoaderFunctionArgs) => {
   // Each source degrades on its own: a slow Shopify API or analytics query
   // hides that card instead of taking the whole page down.
   const now = new Date();
-  const monthViews = await prisma.reelDailyStat
+  const monthViewsQuery = prisma.reelDailyStat
     .aggregate({
       where: { shopId: shop.id, day: { gte: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)) } },
       _sum: { views: true },
     })
     .then((r) => r._sum.views ?? 0)
     .catch(() => 0);
-  const [reelsResult, widgetsResult, statsResult] = await Promise.allSettled([
-    listReels(admin),
-    listWidgetsForShop(shop.id),
-    getDashboardStats(shop.id, days),
+  const [monthViews, reelsResult, widgetsResult, statsResult] = await Promise.all([
+    monthViewsQuery,
+    Promise.allSettled([listReels(admin)]).then(([r]) => r),
+    Promise.allSettled([listWidgetsForShop(shop.id)]).then(([r]) => r),
+    Promise.allSettled([getDashboardStats(shop.id, days)]).then(([r]) => r),
   ]);
   for (const result of [reelsResult, widgetsResult, statsResult]) {
     if (result.status === "rejected") {
