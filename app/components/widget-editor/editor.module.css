@@ -644,6 +644,74 @@
   background: var(--ed-surface-2);
 }
 
+.overrideList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.overrideItem {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--ed-surface-2);
+}
+
+.overrideItem[data-open] {
+  outline: 1px solid var(--ed-border-strong);
+}
+
+.overrideHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.overrideBody {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.overrideProduct {
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.overrideImage {
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--ed-surface);
+  border: 1px solid var(--ed-border-strong);
+}
+
+.overrideImage img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.overridePicker {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--ed-border-strong);
+}
+
 .orderIndex {
   width: 16px;
   color: var(--ed-subdued);

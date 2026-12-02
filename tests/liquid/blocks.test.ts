@@ -509,6 +509,90 @@ describe("floating video: same player as the carousel", () => {
   });
 });
 
+describe("floating video: per-product videos", () => {
+  const shirt = makeProduct({ id: 1, handle: "linen-shirt" });
+  const hat = makeProduct({ id: 2, handle: "sun-hat" });
+  const socks = makeProduct({ id: 3, handle: "wool-socks" });
+  const defaultReel = makeReel({ id: 10, title: "Default" });
+  const shirtReel = makeReel({ id: 11, title: "Shirt video" });
+  const hatReel = makeReel({ id: 12, title: "Hat video" });
+  const draftHatReel = makeReel({ id: 13, title: "Draft hat", published: false });
+
+  const widget = {
+    ...makeWidget(),
+    productReels: {
+      "1": shirtReel.system.id,
+      "2": hatReel.system.id,
+    },
+  };
+
+  it("plays the product's assigned video on matching product pages", async () => {
+    const onShirt = await renderDom(
+      "shoppable-videos",
+      blockContext("shoppable-videos", { widget, reel: defaultReel, productReels: [shirtReel, hatReel], product: shirt }),
+    );
+    expect(onShirt.$("[data-awa-sv-pop]")!.getAttribute("data-reel-id")).toBe(shirtReel.system.id);
+
+    const onHat = await renderDom(
+      "shoppable-videos",
+      blockContext("shoppable-videos", { widget, reel: defaultReel, productReels: [shirtReel, hatReel], product: hat }),
+    );
+    expect(onHat.$("[data-awa-sv-pop]")!.getAttribute("data-reel-id")).toBe(hatReel.system.id);
+  });
+
+  it("falls back to the default video on unmatched products and non-product pages", async () => {
+    const onSocks = await renderDom(
+      "shoppable-videos",
+      blockContext("shoppable-videos", { widget, reel: defaultReel, productReels: [shirtReel, hatReel], product: socks }),
+    );
+    expect(onSocks.$("[data-awa-sv-pop]")!.getAttribute("data-reel-id")).toBe(defaultReel.system.id);
+
+    const onHome = await renderDom(
+      "shoppable-videos",
+      blockContext("shoppable-videos", { widget, reel: defaultReel, productReels: [shirtReel, hatReel], product: null, template: "index" }),
+    );
+    expect(onHome.$("[data-awa-sv-pop]")!.getAttribute("data-reel-id")).toBe(defaultReel.system.id);
+  });
+
+  it("hides on unmatched pages when no default video is set", async () => {
+    const onShirt = await renderDom(
+      "shoppable-videos",
+      blockContext("shoppable-videos", { widget, reel: null as unknown as object, productReels: [shirtReel, hatReel], product: shirt }),
+    );
+    expect(onShirt.$("[data-awa-sv-pop]")!.getAttribute("data-reel-id")).toBe(shirtReel.system.id);
+
+    const onSocks = await renderDom(
+      "shoppable-videos",
+      blockContext("shoppable-videos", { widget, reel: null as unknown as object, productReels: [shirtReel, hatReel], product: socks }),
+    );
+    expect(onSocks.$("[data-awa-sv-pop]")).toBeNull();
+  });
+
+  it("shows a product's own video even when the target rule leaves that product out", async () => {
+    const onlyHat = { ...widget, targetRule: { type: "handles", handles: ["sun-hat"] } };
+    const onShirt = await renderDom(
+      "shoppable-videos",
+      blockContext("shoppable-videos", { widget: onlyHat, reel: defaultReel, productReels: [shirtReel, hatReel], product: shirt }),
+    );
+    expect(onShirt.$("[data-awa-sv-pop]")!.getAttribute("data-reel-id")).toBe(shirtReel.system.id);
+
+    const onSocks = await renderDom(
+      "shoppable-videos",
+      blockContext("shoppable-videos", { widget: onlyHat, reel: defaultReel, productReels: [shirtReel, hatReel], product: socks }),
+    );
+    expect(onSocks.$("[data-awa-sv-pop]")).toBeNull();
+  });
+
+  it("falls back to the default video if the matched product video is unpublished", async () => {
+    const withDraft = { ...makeWidget(), productReels: { "2": draftHatReel.system.id } };
+    const onHat = await renderDom(
+      "shoppable-videos",
+      blockContext("shoppable-videos", { widget: withDraft, reel: defaultReel, productReels: [draftHatReel], product: hat }),
+    );
+    expect(onHat.$("[data-awa-sv-pop]")!.getAttribute("data-reel-id")).toBe(defaultReel.system.id);
+  });
+});
+
 describe.each(["single-video", "add-to-cart-video"] as const)("%s: same player as the carousel", (block) => {
   const render = (style: object) =>
     renderDom(block, blockContext(block, { reel: makeReel({ id: 5, products: [makeProduct()] }), widget: makeWidget({ style }) }));

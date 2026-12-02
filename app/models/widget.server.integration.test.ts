@@ -1189,6 +1189,91 @@ describe("saveWidgetSettings", () => {
     expect((await getWidget(shop.id, live.id))?.published).toBe(false);
     expect((await getWidget(shop.id, draft.id))?.published).toBe(true);
   });
+
+  it("syncs REEL_POPS per-product video overrides and clears them when emptied", async () => {
+    const shop = await getOrCreateShop("reel-pops-product-reels.myshopify.com");
+    const widget = await createWidget(shop.id, "REEL_POPS", "Floating", {
+      templateStyle: "classic",
+      targetRule: { type: "all_products" },
+    });
+    const { admin, recorder } = createRecordingAdmin();
+
+    await saveWidgetSettings(admin, shop.id, widget.id, {
+      name: "Floating",
+      published: true,
+      targetRule: { type: "all_products" },
+      deviceVisibility: "all",
+      pageTypes: [],
+      featuredReelId: "gid://shopify/Metaobject/1",
+      productReels: [
+        { productId: "gid://shopify/Product/10", handle: "shirt", title: "Shirt", reelId: "gid://shopify/Metaobject/2" },
+        { productId: "gid://shopify/Product/11", handle: "hat", title: "Hat", reelId: "gid://shopify/Metaobject/2" },
+        { productId: "gid://shopify/Product/12", handle: "boots", title: "Boots", reelId: "gid://shopify/Metaobject/3" },
+      ],
+      style: {},
+    });
+
+    expect(recorder.variables).toEqual({
+      metafields: [
+        {
+          ownerId: "gid://shopify/Shop/1",
+          namespace: "$app",
+          key: "reel_pops_widget",
+          type: "json",
+          value: JSON.stringify({
+            published: true,
+            targetRule: { type: "all_products" },
+            style: {},
+            deviceVisibility: "all",
+            pageTypes: [],
+            productReels: {
+              "10": "gid://shopify/Metaobject/2",
+              "11": "gid://shopify/Metaobject/2",
+              "12": "gid://shopify/Metaobject/3",
+            },
+          }),
+        },
+        {
+          ownerId: "gid://shopify/Shop/1",
+          namespace: "$app",
+          key: "reel_pops_featured_reel",
+          type: "metaobject_reference",
+          value: "gid://shopify/Metaobject/1",
+        },
+        {
+          ownerId: "gid://shopify/Shop/1",
+          namespace: "$app",
+          key: "reel_pops_product_reels",
+          type: "list.metaobject_reference",
+          value: JSON.stringify(["gid://shopify/Metaobject/2", "gid://shopify/Metaobject/3"]),
+        },
+      ],
+    });
+
+    const deletedKeys: string[] = [];
+    const clearAdmin = {
+      graphql: async (query: string, options?: { variables?: Record<string, unknown> }) => {
+        if (query.includes("GetShopId")) return { json: async () => ({ data: { shop: { id: "gid://shopify/Shop/1" } } }) };
+        if (query.includes("ClearFeaturedReel")) {
+          const mfs = (options?.variables as { metafields: { key: string }[] }).metafields;
+          deletedKeys.push(...mfs.map((m) => m.key));
+          return { json: async () => ({ data: { metafieldsDelete: { userErrors: [] } } }) };
+        }
+        return { json: async () => ({ data: { metafieldsSet: { userErrors: [] } } }) };
+      },
+    };
+    await saveWidgetSettings(clearAdmin, shop.id, widget.id, {
+      name: "Floating",
+      published: true,
+      targetRule: { type: "all_products" },
+      deviceVisibility: "all",
+      pageTypes: [],
+      featuredReelId: "gid://shopify/Metaobject/1",
+      productReels: [],
+      style: {},
+    });
+    expect(deletedKeys).toEqual(["reel_pops_product_reels"]);
+  });
 });
 
 describe("removeReelFromWidgets", () => {
@@ -1216,6 +1301,14 @@ describe("removeReelFromWidgets", () => {
       targetRule: { type: "all_products" },
       reelIds: [keep],
     });
+    const pop = await createWidget(shop.id, "REEL_POPS", "Pop", {
+      templateStyle: "classic",
+      targetRule: { type: "all_products" },
+      productReels: [
+        { productId: "gid://shopify/Product/1", handle: "shirt", title: "Shirt", reelId: gone },
+        { productId: "gid://shopify/Product/2", handle: "hat", title: "Hat", reelId: keep },
+      ],
+    });
     const synced: string[] = [];
     const admin = {
       graphql: async (query: string, options?: { variables?: Record<string, unknown> }) => {
@@ -1237,8 +1330,11 @@ describe("removeReelFromWidgets", () => {
 
     expect(((await getWidget(shop.id, list.id))!.config as { reelIds: string[] }).reelIds).toEqual([keep]);
     expect(((await getWidget(shop.id, featured.id))!.config as { featuredReelId?: string }).featuredReelId).toBeUndefined();
+    expect(((await getWidget(shop.id, pop.id))!.config as { productReels?: { reelId: string }[] }).productReels).toEqual([
+      { productId: "gid://shopify/Product/2", handle: "hat", title: "Hat", reelId: keep },
+    ]);
     expect(((await getWidget(shop.id, untouched.id))!.config as { reelIds: string[] }).reelIds).toEqual([keep]);
-    expect(synced.sort()).toEqual(["product_page_reels_widget", "single_video_widget"]);
+    expect(synced.sort()).toEqual(["product_page_reels_widget", "reel_pops_widget", "single_video_widget"]);
   });
 });
 
