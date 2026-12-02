@@ -47,33 +47,38 @@
 
 /* ---------- widget editor: preview in a drawer ---------- */
 
-/* Settings take the full width; the preview lives in PreviewDrawer. */
+/* Closed: settings fill the page. Open: the preview pane takes 40% (side)
+   or 50% (wide) of the page, never more. The switch happens in one step
+   inside a View Transition (PreviewDrawer.tsx), so nothing reflows frame
+   by frame. */
 .shell.shellDrawer {
-  display: block;
-  /* Room for the floating preview launcher under the last card. */
-  padding-bottom: 72px;
-  transition: padding-right 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+}
+
+.shellDrawer[data-preview="side"] {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+
+.shellDrawer[data-preview="wide"] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 
 .shellDrawer .settingsColumn {
+  view-transition-name: awa-settings;
   container-type: inline-size;
 }
 
-/* Preview docked: reserve its width so it never covers a setting. The
-   (100vw - 100%) / 2 term is the page gutter already beside the shell. */
-@media (min-width: 1101px) {
-  .shellDrawer[data-preview="side"] {
-    padding-right: max(0px, calc(var(--drawer-side) + 20px - (100vw - 100%) / 2));
-  }
-  .shellDrawer[data-preview="wide"] {
-    padding-right: max(0px, calc(var(--drawer-wide) + 20px - (100vw - 100%) / 2));
+/* Small windows: the pane is a sheet over the settings. */
+@media (max-width: 1023px) {
+  .shellDrawer[data-preview] {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
-/* With the preview out of the way, wide screens lay cards out in two
-   columns; the container query drops back to one as soon as the docked
-   preview (or a narrow window) squeezes the column. */
-@container (min-width: 820px) {
+/* Room to spare: cards flow into two columns. Decided by the column's
+   final width, so it flips once per toggle, never mid-animation. */
+@container (min-width: 760px) {
   .shellDrawer .tabPanel {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

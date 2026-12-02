@@ -51,7 +51,7 @@ import { useEditorGuards } from "../components/useEditorGuards";
 import { useThemeStatus } from "../components/useThemeStatus";
 import { blockHandleFor, themeEditorUrl } from "../components/themeEditor";
 import { WidgetPreview, formatDuration } from "../components/widget-editor/WidgetPreview";
-import { PreviewDrawer, usePreviewDrawer } from "../components/widget-editor/PreviewDrawer";
+import { PreviewDrawer, usePreviewDrawer, usePreviewShortcuts } from "../components/widget-editor/PreviewDrawer";
 import {
   ICON_FILMSTRIP,
   ICON_GRID,
@@ -320,18 +320,8 @@ export default function WidgetEditor() {
   const [previewDevice, setPreviewDevice] = useState<Device>("desktop");
   const [previewMode, setPreviewMode] = useState<Mode>("page");
   const drawer = usePreviewDrawer();
-  // Settings changed while the preview was hidden: the launcher shows a dot.
-  const [previewPending, setPreviewPending] = useState(false);
+  usePreviewShortcuts(drawer.open, drawer.setOpen);
   const [highlight, setHighlight] = useState<PreviewHighlight | null>(null);
-  const seenState = useRef(state);
-  useEffect(() => {
-    if (drawer.open) {
-      seenState.current = state;
-      setPreviewPending(false);
-    } else if (seenState.current !== state) {
-      setPreviewPending(true);
-    }
-  }, [state, drawer.open]);
   const openTab = (next: TabId) => {
     setTab(next);
     setHighlight(null);
@@ -415,6 +405,16 @@ export default function WidgetEditor() {
       <s-link slot="breadcrumb-actions" href="/app/widgets">
         Widgets
       </s-link>
+      <s-button
+        slot="secondary-actions"
+        icon={drawer.open ? "hide" : "view"}
+        aria-keyshortcuts="P"
+        aria-expanded={drawer.open}
+        aria-controls="widget-preview-pane"
+        onClick={() => drawer.setOpen(!drawer.open)}
+      >
+        {drawer.open ? "Hide preview" : "Show preview"}
+      </s-button>
       <s-button
         slot="secondary-actions"
         disabled={actionFetcher.state !== "idle"}
@@ -524,17 +524,15 @@ export default function WidgetEditor() {
             )}
           </div>
         </div>
-      </div>
 
-      <PreviewDrawer
-        open={drawer.open}
-        size={drawer.size}
-        onOpenChange={drawer.setOpen}
-        onSizeChange={drawer.setSize}
-        pending={previewPending}
-      >
-        <WidgetPreview
-          kind={widget.type as WidgetKind}
+        <PreviewDrawer
+          open={drawer.open}
+          size={drawer.size}
+          onOpenChange={drawer.setOpen}
+          onSizeChange={drawer.setSize}
+        >
+          <WidgetPreview
+            kind={widget.type as WidgetKind}
             style={state.style}
             reels={previewReels}
             brand={brand}
@@ -548,7 +546,8 @@ export default function WidgetEditor() {
               ...(meta.reelSelection === "list" ? { reelIds: state.reelIds } : { featuredReelId: previewFeaturedReelId }),
             }}
           />
-      </PreviewDrawer>
+        </PreviewDrawer>
+      </div>
 
       <s-modal id="delete-widget-modal" heading="Delete this widget?">
         <s-paragraph>
