@@ -108,29 +108,29 @@
 
 /* ---------- the open/close/resize motion (View Transitions) ---------- */
 
-/* Settings: crossfade between the two layouts without scaling the text,
-   while the box slides to its new width. */
-::view-transition-group(awa-settings),
-::view-transition-group(awa-preview) {
-  animation-duration: 300ms;
+/* Every card (named awa-morph-N for the length of the transition) glides
+   from its old box to its new one. Its picture is pinned top-left and
+   never scaled, so text stays crisp while the box resizes around it; the
+   old and new pictures crossfade over the same motion. */
+::view-transition-group(*) {
+  animation-duration: 360ms;
   animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 
-::view-transition-old(awa-settings),
-::view-transition-new(awa-settings) {
+::view-transition-old(*),
+::view-transition-new(*) {
   width: 100%;
   height: 100%;
   object-fit: none;
   object-position: left top;
-  animation-duration: 300ms;
+  animation-duration: 360ms;
+  animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
 }
 
-::view-transition-old(awa-preview),
-::view-transition-new(awa-preview) {
-  width: 100%;
-  height: 100%;
-  object-fit: none;
-  object-position: left top;
+/* The page behind the cards doesn't change: no crossfade, no ghosting. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
 }
 
 /* Opening and closing: the pane slides in from, and out to, the right. */

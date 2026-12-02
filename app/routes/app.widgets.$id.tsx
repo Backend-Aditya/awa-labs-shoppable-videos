@@ -41,10 +41,12 @@ import {
   ColorInput,
   Field,
   Section,
+  SectionsToolbar,
   Segmented,
   Slider,
   TextInput,
   Toggle,
+  useOpenSections,
 } from "../components/widget-editor/controls";
 import { SortableList } from "../components/SortableList";
 import { useEditorGuards } from "../components/useEditorGuards";
@@ -67,14 +69,22 @@ import styles from "../components/widget-editor/editor.module.css";
 export const loader = async ({ request, params }: LoaderFunctionArgs) => {
   const { admin, session } = await authenticate.admin(request);
   const shop = await getOrCreateShop(session.shop);
-  const widget = await getWidget(shop.id, params.id!);
+  // Independent reads run together: the page waits for the slowest one, not
+  // the sum of all of them (each is a network round trip to the DB or
+  // Shopify).
+  const [widget, rawReels, shopWidgets, brand] = await Promise.all([
+    getWidget(shop.id, params.id!),
+    listReels(admin),
+    listWidgetsForShop(shop.id),
+    getBrand(shop.id),
+  ]);
   if (!widget) {
     throw new Response("Widget not found", { status: 404 });
   }
 
   // Videos still processing are checked with Cloudflare here too, so the
   // picker doesn't show "Processing" for one that has finished.
-  const reels = await healProcessingReels(admin, await listReels(admin), 12, (released) => releaseVideos(admin, shop.id, released));
+  const reels = await healProcessingReels(admin, rawReels, 12, (released) => releaseVideos(admin, shop.id, released));
 
   // First two tagged products per reel are enough for every preview layout
   // (filmstrip shows one, the feature/viewer panels show up to three of the
@@ -90,13 +100,13 @@ export const loader = async ({ request, params }: LoaderFunctionArgs) => {
 
   // Only the floating video is one-live-per-store; block widgets can all be live.
   const liveSibling = isSingleLiveKind(widget.type)
-    ? (await listWidgetsForShop(shop.id)).find((w) => w.type === widget.type && w.published && w.id !== widget.id)
+    ? shopWidgets.find((w) => w.type === widget.type && w.published && w.id !== widget.id)
     : undefined;
 
   return {
     widget,
     liveSiblingName: liveSibling?.name ?? null,
-    brand: await getBrand(shop.id),
+    brand,
     // eslint-disable-next-line no-undef
     apiKey: process.env.SHOPIFY_API_KEY || "",
     reels: reels.map((reel) => ({
@@ -440,7 +450,7 @@ export default function WidgetEditor() {
       </SaveBar>
 
       <div className={`${styles.shell} ${styles.shellDrawer}`} data-preview={drawer.open ? drawer.size : undefined}>
-        <div className={styles.settingsColumn}>
+        <div className={styles.settingsColumn} data-morph-root>
           <div className={styles.statusBar}>
             <span className={styles.statusDot} data-live={state.published || undefined} />
             <div className={styles.statusText}>
@@ -491,7 +501,7 @@ export default function WidgetEditor() {
             ))}
           </div>
 
-          <div className={styles.tabPanel} role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
+          <div className={styles.tabPanel} data-morph-container role="tabpanel" id={`panel-${tab}`} aria-labelledby={`tab-${tab}`}>
             {tab === "content" && (
               <ContentTab meta={meta} state={state} reels={reels} update={update} setStyle={setStyle} />
             )}
@@ -1377,7 +1387,8 @@ const AFTER_ADD_HINTS: Record<NonNullable<WidgetStyleConfig["afterAdd"]>, string
 // The Shopping tab, in the same collapsible sections as Design: what's in
 // the video popup and how it behaves. Opening this tab shows the popup in
 // the preview (see openTab), so each change is visible as it's made.
-type ShoppingArea = "products" | "details" | "cart" | "player" | "playback";
+const SHOPPING_AREAS = ["products", "details", "cart", "player", "playback"] as const;
+type ShoppingArea = (typeof SHOPPING_AREAS)[number];
 
 const ICON_BAG = (
   <svg width="16" height="16" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
@@ -1417,8 +1428,8 @@ function ShoppingTab({
   brand: BrandConfig;
 }) {
   const has = (key: StyleFieldKey) => meta.fields.includes(key);
-  const [open, setOpen] = useState<ShoppingArea | null>("products");
-  const toggle = (area: ShoppingArea) => setOpen(open === area ? null : area);
+  const sections = useOpenSections(SHOPPING_AREAS);
+  const toggle = (area: ShoppingArea) => sections.toggle(area);
   const on = (value: boolean | undefined, fallback: boolean) => value ?? fallback;
   const large = (style.productImageSize ?? "compact") === "large";
 
@@ -1453,8 +1464,9 @@ function ShoppingTab({
     .join(" · ");
 
   return (
-    <div className={styles.designStack}>
-      <Section title="Products in the video" icon={ICON_BAG} summary={productsSummary} open={open === "products"} onToggle={() => toggle("products")}>
+    <div className={styles.designStack} data-morph-container>
+      <SectionsToolbar label="Shopping experience" allOpen={sections.allOpen} onSetAll={sections.setAll} />
+      <Section title="Products in the video" icon={ICON_BAG} summary={productsSummary} open={sections.isOpen("products")} onToggle={() => toggle("products")}>
         {has("productImageSize") && style.showProductImage !== false && (
           <Segmented
             label="Product layout"
@@ -1501,7 +1513,7 @@ function ShoppingTab({
           title="Product details"
           icon={ICON_DETAILS}
           summary={on(style.productDetails, true) ? `Opens inside the video${on(style.showDescription, true) ? " · Description" : ""}` : "Links to the product page"}
-          open={open === "details"}
+          open={sections.isOpen("details")}
           onToggle={() => toggle("details")}
         >
           <Toggle
@@ -1521,7 +1533,7 @@ function ShoppingTab({
         </Section>
       )}
 
-      <Section title="Add to cart" icon={ICON_CART} summary={cartSummary} open={open === "cart"} onToggle={() => toggle("cart")}>
+      <Section title="Add to cart" icon={ICON_CART} summary={cartSummary} open={sections.isOpen("cart")} onToggle={() => toggle("cart")}>
         <Segmented
           label="Button style"
           value={style.ctaStyle ?? "pill"}
@@ -1572,7 +1584,7 @@ function ShoppingTab({
         )}
       </Section>
 
-      <Section title="Video player" icon={ICON_PLAYER} summary={playerSummary} open={open === "player"} onToggle={() => toggle("player")}>
+      <Section title="Video player" icon={ICON_PLAYER} summary={playerSummary} open={sections.isOpen("player")} onToggle={() => toggle("player")}>
         {has("viewerNav") && (
           <Segmented
             label="Next / previous video"
@@ -1621,7 +1633,7 @@ function ShoppingTab({
         {has("loop") && <Toggle label="Loop video" checked={on(style.loop, false)} onChange={(loop) => setStyle({ loop })} />}
       </Section>
 
-      <Section title="Autoplay & opening" icon={ICON_PLAYBACK} summary={playbackSummary} open={open === "playback"} onToggle={() => toggle("playback")}>
+      <Section title="Autoplay & opening" icon={ICON_PLAYBACK} summary={playbackSummary} open={sections.isOpen("playback")} onToggle={() => toggle("playback")}>
         {has("autoplayOnScroll") && (
           <Toggle
             label="Autoplay videos"

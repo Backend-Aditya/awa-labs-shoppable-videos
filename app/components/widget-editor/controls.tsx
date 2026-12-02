@@ -4,7 +4,7 @@
 // s-checkbox/s-select form participation proved unreliable in this app (see
 // the old hidden-input workarounds this replaced).
 import type { KeyboardEvent, ReactNode } from "react";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import styles from "./editor.module.css";
 
 export function Field({
@@ -422,6 +422,52 @@ export function ChipToggleGroup({
 // current choices in its header, so a closed section still says what it's
 // set to. Controlled, so the editor can follow which part is being edited
 // (the preview highlights it).
+/**
+ * Open state for a stack of collapsible Sections. Any number can be open at
+ * once; `initial` (default: the first) starts open, and "Expand all" opens
+ * the rest in one go.
+ */
+export function useOpenSections<T extends string>(all: readonly T[], initial: readonly T[] = all.slice(0, 1)) {
+  const [open, setOpen] = useState<ReadonlySet<T>>(() => new Set(initial));
+  const isOpen = useCallback((area: T) => open.has(area), [open]);
+  /** Flips one section; returns whether it is now open. */
+  const toggle = useCallback(
+    (area: T) => {
+      const willOpen = !open.has(area);
+      setOpen((prev) => {
+        const next = new Set(prev);
+        if (willOpen) next.add(area);
+        else next.delete(area);
+        return next;
+      });
+      return willOpen;
+    },
+    [open],
+  );
+  const setAll = useCallback((value: boolean) => setOpen(new Set(value ? all : [])), [all]);
+  return { isOpen, toggle, setAll, allOpen: open.size === all.length, noneOpen: open.size === 0 };
+}
+
+/** "Expand all / Collapse all" above a stack of Sections. */
+export function SectionsToolbar({
+  label,
+  allOpen,
+  onSetAll,
+}: {
+  label: string;
+  allOpen: boolean;
+  onSetAll: (open: boolean) => void;
+}) {
+  return (
+    <div className={styles.sectionsToolbar}>
+      <span className={styles.sectionsToolbarLabel}>{label}</span>
+      <button type="button" className={styles.noticeLink} onClick={() => onSetAll(!allOpen)}>
+        {allOpen ? "Collapse all" : "Expand all"}
+      </button>
+    </div>
+  );
+}
+
 export function Section({
   title,
   summary,

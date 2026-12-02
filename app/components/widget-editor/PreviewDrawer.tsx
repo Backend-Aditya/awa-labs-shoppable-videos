@@ -22,13 +22,42 @@ function readStored(): Stored {
   }
 }
 
-type ViewTransitionDocument = Document & { startViewTransition?: (update: () => void) => unknown };
+interface ViewTransition {
+  finished: Promise<void>;
+}
+type ViewTransitionDocument = Document & { startViewTransition?: (update: () => void) => ViewTransition };
+
+/**
+ * Gives every card in the settings column its own transition name, so the
+ * browser morphs each one from its old box to its new one (position and
+ * size) instead of swapping the whole column. Elements marked
+ * data-morph-container are descended into; their children morph instead.
+ * Returns a cleanup that removes the names once the motion is over.
+ */
+function nameMorphTargets(): () => void {
+  const root = document.querySelector<HTMLElement>("[data-morph-root]");
+  if (!root) return () => {};
+  const targets: HTMLElement[] = [];
+  const walk = (el: HTMLElement) => {
+    for (const child of Array.from(el.children)) {
+      if (!(child instanceof HTMLElement) || child.hidden) continue;
+      if (child.hasAttribute("data-morph-container")) walk(child);
+      else targets.push(child);
+    }
+  };
+  walk(root);
+  targets.forEach((el, i) => {
+    el.style.setProperty("view-transition-name", `awa-morph-${i}`);
+  });
+  return () => targets.forEach((el) => el.style.removeProperty("view-transition-name"));
+}
 
 /**
  * Runs a layout change as one View Transition: the browser snapshots the
- * page before and after and animates between the two pictures, so nothing
- * re-lays-out frame by frame (no text reflow, no jitter). Browsers without
- * the API, and people who ask for reduced motion, get an instant switch.
+ * page before and after, then morphs every card between its two boxes on
+ * the compositor, so nothing re-lays-out frame by frame (no text reflow, no
+ * jitter). Browsers without the API, and people who ask for reduced
+ * motion, get an instant switch.
  */
 function withTransition(update: () => void) {
   const doc = document as ViewTransitionDocument;
@@ -37,7 +66,13 @@ function withTransition(update: () => void) {
     update();
     return;
   }
-  doc.startViewTransition(() => flushSync(update));
+  const cleanup = nameMorphTargets();
+  try {
+    doc.startViewTransition(() => flushSync(update)).finished.finally(cleanup);
+  } catch {
+    cleanup();
+    update();
+  }
 }
 
 /**

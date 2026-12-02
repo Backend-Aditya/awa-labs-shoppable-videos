@@ -60,14 +60,14 @@ const setRange = (input: HTMLInputElement, value: number) => {
 
 // Long click-through flows; coverage instrumentation slows them down.
 describe("ShowcaseDesignTab", { timeout: 20_000 }, () => {
-  it("opens on Card design; one section at a time, each outlining its part of the preview", async () => {
+  it("opens on Card design; sections open side by side, each outlining its part of the preview", async () => {
     const latest = setup("CAROUSEL");
     expect(sectionToggle("Card design")).toHaveAttribute("aria-expanded", "true");
     expect(sectionToggle("Header")).toHaveAttribute("aria-expanded", "false");
 
     await userEvent.click(sectionToggle("Header"));
     expect(sectionToggle("Header")).toHaveAttribute("aria-expanded", "true");
-    expect(sectionToggle("Card design")).toHaveAttribute("aria-expanded", "false");
+    expect(sectionToggle("Card design")).toHaveAttribute("aria-expanded", "true");
     expect(latest.focus).toBe("header");
 
     await userEvent.click(sectionToggle("Colors"));
@@ -75,9 +75,22 @@ describe("ShowcaseDesignTab", { timeout: 20_000 }, () => {
     await userEvent.click(sectionToggle("Layout & spacing"));
     expect(latest.focus).toBe("layout");
     await userEvent.click(sectionToggle("Card design"));
-    expect(latest.focus).toBe("cards");
-    await userEvent.click(sectionToggle("Card design"));
+    expect(sectionToggle("Card design")).toHaveAttribute("aria-expanded", "false");
     expect(latest.focus).toBeNull();
+    await userEvent.click(sectionToggle("Card design"));
+    expect(latest.focus).toBe("cards");
+  });
+
+  it("expands and collapses every section at once", async () => {
+    setup("CAROUSEL");
+    await userEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    for (const name of ["Card design", "Header", "Layout & spacing", "Colors"]) {
+      expect(sectionToggle(name)).toHaveAttribute("aria-expanded", "true");
+    }
+    await userEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    for (const name of ["Card design", "Header", "Layout & spacing", "Colors"]) {
+      expect(sectionToggle(name)).toHaveAttribute("aria-expanded", "false");
+    }
   });
 
   it("closed sections summarise their current choices", async () => {

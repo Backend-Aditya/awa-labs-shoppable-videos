@@ -1,15 +1,15 @@
 // Design tab for the Stories widget, laid out like the carousel's: one
 // collapsible section per part (the stories themselves, header, layout and
 // spacing, colors), sizes following the desktop/mobile switch.
-import { useState } from "react";
 import { SIZING_FIELDS } from "../../models/widget-kinds";
 import type { SizingField, WidgetKindMeta, WidgetStyleConfig } from "../../models/widget-kinds";
 import type { Device, PreviewHighlight } from "./WidgetPreview";
-import { ColorInput, Section, Segmented, Slider, Toggle } from "./controls";
+import { ColorInput, Section, SectionsToolbar, Segmented, Slider, Toggle, useOpenSections } from "./controls";
 import { DESIGN_ICONS, DeviceBar, HeaderControls, sizeSliderFor } from "./ShowcaseDesign";
 import styles from "./editor.module.css";
 
-type StoriesArea = "stories" | "header" | "layout" | "colors";
+const STORIES_AREAS = ["stories", "header", "layout", "colors"] as const;
+type StoriesArea = (typeof STORIES_AREAS)[number];
 const AREA_HIGHLIGHT: Record<StoriesArea, PreviewHighlight> = {
   stories: "cards",
   header: "header",
@@ -58,12 +58,9 @@ export function StoriesDesignTab({
   setDevice: (device: Device) => void;
   onFocusArea: (area: PreviewHighlight | null) => void;
 }) {
-  const [open, setOpen] = useState<StoriesArea | null>("stories");
-  const toggle = (area: StoriesArea) => {
-    const next = open === area ? null : area;
-    setOpen(next);
-    onFocusArea(next ? AREA_HIGHLIGHT[next] : null);
-  };
+  const sections = useOpenSections(STORIES_AREAS);
+  // Opening a section points the preview at that part of the widget.
+  const toggle = (area: StoriesArea) => onFocusArea(sections.toggle(area) ? AREA_HIGHLIGHT[area] : null);
   const mobile = device === "mobile";
   const shape = style.storyShape ?? "circle";
   const ring = style.ringStyle ?? "gradient";
@@ -85,10 +82,11 @@ export function StoriesDesignTab({
   const colorsSummary = style.backgroundColor ? `Background ${style.backgroundColor}` : "Theme background";
 
   return (
-    <div className={styles.designStack}>
+    <div className={styles.designStack} data-morph-container>
+      <SectionsToolbar label="Design" allOpen={sections.allOpen} onSetAll={sections.setAll} />
       <DeviceBar device={device} setDevice={setDevice} />
 
-      <Section title="Stories" icon={DESIGN_ICONS.cards} summary={storiesSummary} open={open === "stories"} onToggle={() => toggle("stories")}>
+      <Section title="Stories" icon={DESIGN_ICONS.cards} summary={storiesSummary} open={sections.isOpen("stories")} onToggle={() => toggle("stories")}>
         <Segmented
           label="Shape"
           value={shape}
@@ -125,20 +123,20 @@ export function StoriesDesignTab({
         {showNames && sizeSlider(NAME_SIZE)}
       </Section>
 
-      <Section title="Header" icon={DESIGN_ICONS.header} summary={headerSummary} open={open === "header"} onToggle={() => toggle("header")}>
+      <Section title="Header" icon={DESIGN_ICONS.header} summary={headerSummary} open={sections.isOpen("header")} onToggle={() => toggle("header")}>
         <HeaderControls style={style} setStyle={setStyle} align={align} />
         <p className={styles.hint}>The stories row lines up with the header.</p>
         {HEADER_SIZES.map(sizeSlider)}
       </Section>
 
-      <Section title="Layout & spacing" icon={DESIGN_ICONS.layout} summary={layoutSummary} open={open === "layout"} onToggle={() => toggle("layout")}>
+      <Section title="Layout & spacing" icon={DESIGN_ICONS.layout} summary={layoutSummary} open={sections.isOpen("layout")} onToggle={() => toggle("layout")}>
         {SPACING.map(sizeSlider)}
         <button type="button" className={styles.linkButton} onClick={resetAllSizes}>
           Reset all sizes to automatic
         </button>
       </Section>
 
-      <Section title="Colors" icon={DESIGN_ICONS.colors} summary={colorsSummary} open={open === "colors"} onToggle={() => toggle("colors")}>
+      <Section title="Colors" icon={DESIGN_ICONS.colors} summary={colorsSummary} open={sections.isOpen("colors")} onToggle={() => toggle("colors")}>
         {ring !== "none" && (
           <ColorInput label={ring === "solid" ? "Ring" : "Ring start"} value={style.accentColor ?? ""} fallback="#f58529" onChange={(accentColor) => setStyle({ accentColor })} />
         )}

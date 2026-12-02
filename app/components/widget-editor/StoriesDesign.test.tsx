@@ -49,12 +49,12 @@ const setRange = (input: HTMLInputElement, value: number) => {
 };
 
 describe("StoriesDesignTab", { timeout: 20_000 }, () => {
-  it("opens on Stories; one section at a time, each outlining its part of the preview", async () => {
+  it("opens on Stories; sections open side by side, each outlining its part of the preview", async () => {
     const latest = setup();
     expect(sectionToggle("Stories")).toHaveAttribute("aria-expanded", "true");
     await userEvent.click(sectionToggle("Header"));
     expect(latest.focus).toBe("header");
-    expect(sectionToggle("Stories")).toHaveAttribute("aria-expanded", "false");
+    expect(sectionToggle("Stories")).toHaveAttribute("aria-expanded", "true");
     await userEvent.click(sectionToggle("Layout & spacing"));
     expect(latest.focus).toBe("layout");
     await userEvent.click(sectionToggle("Colors"));
@@ -145,15 +145,12 @@ describe("StoriesDesignTab", { timeout: 20_000 }, () => {
     fireEvent.change(screen.getByLabelText("Text hex value"), { target: { value: "#444444" } });
     expect(latest.style).toMatchObject({ accentColor: "#111111", accentSecondaryColor: "#222222", backgroundColor: "#333333", textColor: "#444444" });
 
-    await userEvent.click(sectionToggle("Stories"));
+    // Stories and Colors are both open: change the ring, watch Colors follow.
     await pick("Ring", "Solid");
-    await userEvent.click(sectionToggle("Colors"));
     expect(screen.getByLabelText("Ring hex value")).toBeInTheDocument();
     expect(screen.queryByLabelText("Ring end hex value")).toBeNull();
 
-    await userEvent.click(sectionToggle("Stories"));
     await pick("Ring", "None");
-    await userEvent.click(sectionToggle("Colors"));
     expect(screen.queryByLabelText("Ring hex value")).toBeNull();
   });
 });

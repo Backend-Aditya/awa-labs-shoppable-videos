@@ -1,7 +1,6 @@
 // Design-tab building blocks shared by the widget editor: style presets
 // ("looks"), arrangement icons, card template drawings, and the Design tab
 // for the two video-row widgets (stacked carousel, product page reels).
-import { useState } from "react";
 import {
   CARD_TEMPLATES as CARD_TEMPLATE_OPTIONS,
   SIZING_FIELDS,
@@ -9,7 +8,7 @@ import {
 import type { SizingField, StyleFieldKey, WidgetKindMeta, WidgetStyleConfig } from "../../models/widget-kinds";
 import type { BrandConfig } from "../../models/brand";
 import type { Device, PreviewHighlight } from "./WidgetPreview";
-import { Card, ColorInput, Field, handleRovingKeys, Section, Segmented, Slider, TextInput, Toggle } from "./controls";
+import { Card, ColorInput, Field, handleRovingKeys, Section, SectionsToolbar, Segmented, Slider, TextInput, Toggle, useOpenSections } from "./controls";
 import styles from "./editor.module.css";
 
 export interface Look {
@@ -129,7 +128,8 @@ export function TemplateSchematic({ template }: { template: NonNullable<WidgetSt
 // choices when closed. Opening a section outlines that part in the preview.
 // Sizes and spacing follow the desktop/mobile switch, which is the
 // preview's own device switch, so what's edited is what's shown.
-type DesignArea = "cards" | "header" | "layout" | "colors";
+const DESIGN_AREAS = ["cards", "header", "layout", "colors"] as const;
+type DesignArea = (typeof DESIGN_AREAS)[number];
 const AREA_HIGHLIGHT: Record<DesignArea, PreviewHighlight> = {
   cards: "cards",
   header: "header",
@@ -284,12 +284,9 @@ export function ShowcaseDesignTab({
   onFocusArea: (area: PreviewHighlight | null) => void;
 }) {
   const has = (key: StyleFieldKey) => meta.fields.includes(key);
-  const [open, setOpen] = useState<DesignArea | null>("cards");
-  const toggle = (area: DesignArea) => {
-    const next = open === area ? null : area;
-    setOpen(next);
-    onFocusArea(next ? AREA_HIGHLIGHT[next] : null);
-  };
+  const sections = useOpenSections(DESIGN_AREAS);
+  // Opening a section points the preview at that part of the widget.
+  const toggle = (area: DesignArea) => onFocusArea(sections.toggle(area) ? AREA_HIGHLIGHT[area] : null);
   const mobile = device === "mobile";
   const isCarousel = meta.kind === "CAROUSEL";
   const template = style.cardTemplate ?? "title";
@@ -347,7 +344,8 @@ export function ShowcaseDesignTab({
   const colorsSummary = style.backgroundColor ? `Background ${style.backgroundColor}` : "Theme background";
 
   return (
-    <div className={styles.designStack}>
+    <div className={styles.designStack} data-morph-container>
+      <SectionsToolbar label="Design" allOpen={sections.allOpen} onSetAll={sections.setAll} />
       <Card title="Quick start" description="Apply a ready-made look, then fine-tune any section below.">
         <div className={styles.looks}>
           {LOOKS.map((look) => (
@@ -363,7 +361,7 @@ export function ShowcaseDesignTab({
 
       <DeviceBar device={device} setDevice={setDevice} />
 
-      <Section title="Card design" icon={ICON_CARDS} summary={cardsSummary} open={open === "cards"} onToggle={() => toggle("cards")}>
+      <Section title="Card design" icon={ICON_CARDS} summary={cardsSummary} open={sections.isOpen("cards")} onToggle={() => toggle("cards")}>
         <Field label="Template">
           <div /* eslint-disable-line jsx-a11y/interactive-supports-focus -- roving tabindex: the chosen child is the tab stop */
             className={styles.templates}
@@ -447,12 +445,12 @@ export function ShowcaseDesignTab({
         {fieldsIn("cards").map(sizeSlider)}
       </Section>
 
-      <Section title="Header" icon={ICON_HEADER} summary={headerSummary} open={open === "header"} onToggle={() => toggle("header")}>
+      <Section title="Header" icon={ICON_HEADER} summary={headerSummary} open={sections.isOpen("header")} onToggle={() => toggle("header")}>
         <HeaderControls style={style} setStyle={setStyle} align={align} />
         {fieldsIn("header").map(sizeSlider)}
       </Section>
 
-      <Section title="Layout & spacing" icon={ICON_LAYOUT} summary={layoutSummary} open={open === "layout"} onToggle={() => toggle("layout")}>
+      <Section title="Layout & spacing" icon={ICON_LAYOUT} summary={layoutSummary} open={sections.isOpen("layout")} onToggle={() => toggle("layout")}>
         <Segmented
           label="Arrangement"
           value={layout}
@@ -501,7 +499,7 @@ export function ShowcaseDesignTab({
         </button>
       </Section>
 
-      <Section title="Colors" icon={ICON_COLORS} summary={colorsSummary} open={open === "colors"} onToggle={() => toggle("colors")}>
+      <Section title="Colors" icon={ICON_COLORS} summary={colorsSummary} open={sections.isOpen("colors")} onToggle={() => toggle("colors")}>
         <ColorInput
           label={meta.accentLabel}
           value={style.accentColor ?? ""}
